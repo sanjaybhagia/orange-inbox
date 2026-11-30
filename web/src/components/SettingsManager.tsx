@@ -1752,8 +1752,51 @@ function AboutSection({ id }: { id: string }) {
           </button>
         )}
         {msg && <p className="text-xs text-center text-neutral-500">{msg}</p>}
+        <DisplayDiagnostics />
       </div>
     </section>
+  );
+}
+
+// Screen measurements for diagnosing the iOS home-screen app height bug.
+// Probes how tall 100lvh / 100dvh / the app shell actually resolve against
+// the physical screen and the safe-area insets.
+function DisplayDiagnostics() {
+  const [info, setInfo] = useState<string | null>(null);
+  useEffect(() => {
+    function measure() {
+      const probe = (css: string) => {
+        const el = document.createElement("div");
+        el.style.cssText = `position:fixed;left:0;top:0;width:1px;visibility:hidden;${css}`;
+        document.body.appendChild(el);
+        const h = Math.round(el.getBoundingClientRect().height);
+        el.remove();
+        return h;
+      };
+      const vv = window.visualViewport;
+      const nav = navigator as Navigator & { standalone?: boolean };
+      const shell = document.querySelector("nav[aria-label=Sections]")?.parentElement?.parentElement;
+      setInfo(
+        [
+          `v${APP_VERSION}`,
+          `standalone ${window.matchMedia("(display-mode: standalone)").matches ? "yes" : "no"}/${nav.standalone ? "yes" : "no"}`,
+          `screen ${screen.width}x${screen.height}`,
+          `inner ${window.innerHeight} client ${document.documentElement.clientHeight} vv ${vv ? Math.round(vv.height) : "-"}+${vv ? Math.round(vv.offsetTop) : "-"}`,
+          `lvh ${probe("height:100lvh")} dvh ${probe("height:100dvh")} svh ${probe("height:100svh")} vh ${probe("height:100vh")} app ${probe("height:var(--app-h)")}`,
+          `safe top ${probe("height:env(safe-area-inset-top)")} bottom ${probe("height:env(safe-area-inset-bottom)")}`,
+          `shell ${shell ? Math.round(shell.getBoundingClientRect().height) : "-"} body ${Math.round(document.body.getBoundingClientRect().height)}`,
+        ].join(" · "),
+      );
+    }
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  if (!info) return null;
+  return (
+    <p className="select-all break-words font-mono text-[11px] leading-relaxed text-neutral-500">
+      {info}
+    </p>
   );
 }
 
