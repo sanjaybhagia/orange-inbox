@@ -71,18 +71,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       data-theme={prefs.theme}
       data-density={prefs.density}
       style={{ ["--brand" as string]: prefs.accent_hex }}
-      // The inline script below adds a class before hydration.
-      suppressHydrationWarning
     >
-      <head>
-        {/* navigator.standalone is only set by iOS home-screen apps; globals.css
-            uses the class to clear the system blur at the top (.pt-top-inset). */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: "if(navigator.standalone)document.documentElement.classList.add('ios-standalone')",
-          }}
-        />
-      </head>
       <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
       <body className="min-h-full bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 font-sans">
         {children}
