@@ -90,8 +90,8 @@
     //     application that protects this Worker's custom domain. Found in the
     //     Cloudflare Zero Trust dashboard under Access > Applications >
     //     (your app) > Overview.
-    "CF_ACCESS_TEAM_DOMAIN": "",
-    "CF_ACCESS_AUD": ""
+    "CF_ACCESS_TEAM_DOMAIN": "sanjay-bhagia.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "7ac15bc91ec5ac21a524a65177054fdeaab03cf3d48f703235c6903882b27f08"
   }
 
   // INTERNAL_SECRET and VAPID_PRIVATE_KEY are provisioned as Worker secrets
