@@ -1,5 +1,6 @@
+import { cache } from "react";
 import { headers } from "next/headers";
-import { getDb } from "./db";
+import { getCtx, getDb } from "./db";
 import { getAccessConfig, verifyAccessEmail } from "./cf-access";
 
 export interface User {
@@ -28,7 +29,10 @@ const ACCESS_EMAIL_HEADER = "cf-access-authenticated-user-email";
 // Resolve the current user from the Cloudflare Access JWT verified against
 // Cloudflare's JWKS. In `next dev` (no Access in the loop), fall back to
 // DEV_USER_EMAIL so local development is usable.
-export async function getCurrentUser(): Promise<User | null> {
+//
+// Wrapped in React's cache() so the layout and page of one render share a
+// single lookup instead of each paying a D1 round trip.
+export const getCurrentUser = cache(async function getCurrentUser(): Promise<User | null> {
   const email = await resolveEmail();
   if (!email) return null;
 
@@ -40,7 +44,10 @@ export async function getCurrentUser(): Promise<User | null> {
     .bind(email)
     .first<UserRow>();
   if (existing) {
-    await db.prepare("UPDATE users SET last_seen_at = unixepoch() WHERE id = ?").bind(existing.id).run();
+    // Bookkeeping only; don't make the page wait for it.
+    getCtx().waitUntil(
+      db.prepare("UPDATE users SET last_seen_at = unixepoch() WHERE id = ?").bind(existing.id).run(),
+    );
     return rowToUser(existing);
   }
 
@@ -57,7 +64,7 @@ export async function getCurrentUser(): Promise<User | null> {
     undo_send_seconds: 0,
     week_start_day: 0,
   };
-}
+});
 
 export async function requireUser(): Promise<User> {
   const user = await getCurrentUser();
