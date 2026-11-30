@@ -1,6 +1,15 @@
 "use client";
 
 import {
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Paperclip,
+  Save,
+  SendHorizontal,
+  X,
+} from "lucide-react";
+import {
   createContext,
   useCallback,
   useContext,
@@ -824,33 +833,33 @@ function ComposeModal({
 
   return (
     <ModalShell onBackdrop={() => setMinimized(true)}>
-      <header className="flex items-center justify-between px-4 py-2 border-b border-neutral-200 dark:border-neutral-800">
-        <span className="text-sm font-medium">
+      <header className="shrink-0 flex h-12 items-center justify-between pl-4 pr-1.5">
+        <span className="text-[15px] font-semibold">
           {args.replyToMessageId ? "Reply" : draftId ? "Draft" : "New message"}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center">
           <button
             type="button"
             onClick={() => setMinimized(true)}
-            className="text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 px-1.5 leading-none"
+            className={COMPOSE_ICON_BTN}
             aria-label="Minimize"
             title="Minimize"
           >
-            —
+            <ChevronDown size={20} strokeWidth={1.75} />
           </button>
           <button
             type="button"
             onClick={tryDiscard}
-            className="text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 text-xl leading-none px-1"
+            className={COMPOSE_ICON_BTN}
             aria-label="Close"
             title={hasContent ? "Discard" : "Close"}
           >
-            ×
+            <X size={20} strokeWidth={1.75} />
           </button>
         </div>
       </header>
 
-      <div className="px-4 py-2 space-y-2 text-sm">
+      <div className="shrink-0 px-4 text-[15px]">
         {fromDomains.length > 1 && (
           <Field label="Project">
             <select
@@ -893,9 +902,9 @@ function ComposeModal({
             <button
               type="button"
               onClick={() => setShowCc(true)}
-              className="ml-2 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+              className="ml-2 shrink-0 rounded-full px-2 py-1 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
             >
-              + Cc
+              Cc
             </button>
           )}
         </Field>
@@ -916,7 +925,7 @@ function ComposeModal({
         </Field>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto border-t border-neutral-200 dark:border-neutral-800 relative">
+      <div className="flex-1 min-h-0 overflow-y-auto relative">
         <RichTextEditor
           initialHtml={seedHtml}
           resetKey={seedKey}
@@ -1011,61 +1020,53 @@ function ComposeModal({
         </div>
       )}
 
-      <footer className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
-        <div className="flex items-center gap-3">
-          <TemplatePicker onPick={applyTemplate} />
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="sr-only"
-            onChange={e => attachFiles(e.target.files)}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            title="Attach files"
-            aria-label="Attach files"
-            className="rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-900 disabled:opacity-50"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-              <path d="M9.93 2.04a3.5 3.5 0 0 1 4.95 4.95l-7.07 7.07a2.5 2.5 0 0 1-3.54-3.54l6.36-6.36a1.5 1.5 0 0 1 2.12 2.12L6.4 12.63a.5.5 0 1 1-.71-.71l5.66-5.66a.5.5 0 0 0-.71-.71L4.27 11.94a1.5 1.5 0 0 0 2.12 2.12l7.07-7.07a2.5 2.5 0 0 0-3.53-3.54L9.93 2.04Z" />
-            </svg>
-          </button>
-          <span className="text-xs text-neutral-500">
-            {isUploading
-              ? "Uploading…"
-              : isSavingDraft
-                ? "Saving…"
-                : savedAt
-                  ? `Draft saved ${formatRelative(savedAt)}`
-                  : ""}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={tryDiscard}
-            className="rounded-md px-3 py-1.5 text-sm text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-900"
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={saveDraft}
-            disabled={isSavingDraft || !hasContent}
-            className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
-          >
-            Save draft
-          </button>
+      <footer className="shrink-0 flex items-center gap-0.5 px-2 py-2 border-t border-neutral-200 dark:border-neutral-800">
+        <TemplatePicker onPick={applyTemplate} />
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="sr-only"
+          onChange={e => attachFiles(e.target.files)}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isUploading}
+          title="Attach files"
+          aria-label="Attach files"
+          className={COMPOSE_ICON_BTN}
+        >
+          <Paperclip size={20} strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          onClick={saveDraft}
+          disabled={isSavingDraft || !hasContent}
+          title="Save draft"
+          aria-label="Save draft"
+          className={COMPOSE_ICON_BTN}
+        >
+          <Save size={20} strokeWidth={1.75} />
+        </button>
+        <span className="min-w-0 flex-1 truncate px-1 text-xs text-neutral-500">
+          {isUploading
+            ? "Uploading…"
+            : isSavingDraft
+              ? "Saving…"
+              : savedAt
+                ? `Saved ${formatRelative(savedAt)}`
+                : ""}
+        </span>
+        <div className="flex items-center">
           <div ref={sendMenuRef} className="relative inline-flex">
             <button
               type="button"
               onClick={() => submit()}
               disabled={isSending}
-              className="rounded-l-md bg-[var(--color-brand)] px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+              className="inline-flex h-10 items-center gap-2 rounded-l-full bg-[var(--color-brand)] pl-4 pr-3 text-[15px] font-medium text-white hover:brightness-95 disabled:opacity-50"
             >
+              <SendHorizontal size={17} strokeWidth={2} />
               {isSending ? "Sending…" : "Send"}
             </button>
             <button
@@ -1076,16 +1077,14 @@ function ComposeModal({
               aria-label="More send options"
               aria-haspopup="menu"
               aria-expanded={sendMenuOpen}
-              className="rounded-r-md bg-[var(--color-brand)] px-2 py-1.5 text-sm font-medium text-white border-l border-white/30 hover:brightness-95 disabled:opacity-50"
+              className="inline-flex h-10 items-center rounded-r-full bg-[var(--color-brand)] pl-2 pr-3 text-white border-l border-white/30 hover:brightness-95 disabled:opacity-50"
             >
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-                <path d="M3.22 5.22a.75.75 0 0 1 1.06 0L8 8.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L3.22 6.28a.75.75 0 0 1 0-1.06Z" />
-              </svg>
+              <ChevronUp size={16} strokeWidth={2} />
             </button>
             {sendMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 bottom-full mb-1 z-30 w-72 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg overflow-hidden"
+                className="absolute right-0 bottom-full mb-2 z-30 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg overflow-hidden"
               >
                 <button
                   type="button"
@@ -1455,12 +1454,14 @@ function TemplatePicker({ onPick }: { onPick: (t: TemplateRow) => void }) {
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-900"
+        title="Insert template"
+        aria-label="Insert template"
+        className={COMPOSE_ICON_BTN}
       >
-        Insert template ▾
+        <FileText size={20} strokeWidth={1.75} />
       </button>
       {open && (
-        <div className="absolute bottom-full mb-1 left-0 z-10 w-72 max-h-72 overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg">
+        <div className="absolute bottom-full mb-2 left-0 z-10 w-72 max-h-72 overflow-y-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg">
           {templates === null && (
             <div className="px-3 py-2 text-sm text-neutral-500">Loading…</div>
           )}
@@ -1713,6 +1714,26 @@ function ModalShell({
   const [dragY, setDragY] = useState(0);
   const startYRef = useRef<number | null>(null);
   const dismissThreshold = 90;
+  // iOS scrolls the page up when the keyboard opens and leaves it there,
+  // which pushed the sheet's header under the status bar. Track the visible
+  // area instead of the layout viewport so the sheet always fills exactly it.
+  const [vv, setVv] = useState<{ top: number; height: number } | null>(null);
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    function sync() {
+      if (!view) return;
+      setVv({ top: view.offsetTop, height: view.height });
+      if (window.scrollY !== 0 && view.height >= window.innerHeight - 1) window.scrollTo(0, 0);
+    }
+    sync();
+    view.addEventListener("resize", sync);
+    view.addEventListener("scroll", sync);
+    return () => {
+      view.removeEventListener("resize", sync);
+      view.removeEventListener("scroll", sync);
+    };
+  }, []);
 
   function onTouchStart(e: React.TouchEvent) {
     startYRef.current = e.touches[0].clientY;
@@ -1732,7 +1753,8 @@ function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-end bg-black/30 sm:p-6"
+      className="fixed inset-x-0 top-0 h-dvh z-50 flex items-end justify-end bg-black/30 sm:p-6"
+      style={vv ? { top: vv.top, height: vv.height } : undefined}
       onClick={onBackdrop}
     >
       <div
@@ -1743,7 +1765,9 @@ function ModalShell({
           // Full-screen on phones: keep the handle and header clear of the
           // status bar, and the send bar clear of the home indicator.
           paddingTop: "env(safe-area-inset-top)",
-          paddingBottom: "env(safe-area-inset-bottom)",
+          // With the keyboard up the home indicator is hidden behind it.
+          paddingBottom:
+            vv && vv.height < window.innerHeight - 100 ? 0 : "env(safe-area-inset-bottom)",
         }}
         className="w-full h-full sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
@@ -1754,7 +1778,7 @@ function ModalShell({
           onClick={onBackdrop}
           role="button"
           aria-label="Minimize compose — also drag down"
-          className="sm:hidden flex justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing touch-none"
+          className="sm:hidden shrink-0 flex justify-center pt-2 pb-0.5 cursor-grab active:cursor-grabbing touch-none"
         >
           <div className="h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-700" />
         </div>
@@ -1781,8 +1805,7 @@ function MinimizedBar({
   // the bottom-right; clicking the title restores the full modal.
   return (
     <div
-      className="fixed inset-x-4 sm:inset-x-auto sm:right-4 sm:w-72 z-50 rounded-lg bg-white dark:bg-neutral-950 shadow-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden"
-      style={{ bottom: "calc(1rem + env(safe-area-inset-bottom))" }}
+      className="fixed inset-x-4 bottom-[calc(76px+env(safe-area-inset-bottom))] sm:bottom-4 sm:inset-x-auto sm:right-4 sm:w-72 z-50 rounded-xl bg-white dark:bg-neutral-900 shadow-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden"
     >
       <div className="flex items-center">
         <button
@@ -1837,10 +1860,13 @@ function MinimizedBar({
   );
 }
 
+const COMPOSE_ICON_BTN =
+  "grid h-10 w-10 shrink-0 place-items-center rounded-full text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-baseline gap-2 border-b border-neutral-200 dark:border-neutral-800 py-1.5">
-      <span className="text-xs uppercase tracking-wider text-neutral-500 w-14 shrink-0">{label}</span>
+    <div className="flex min-h-11 items-center gap-3 border-b border-neutral-100 dark:border-neutral-900">
+      <span className="w-14 shrink-0 text-sm text-neutral-500">{label}</span>
       <div className="flex-1 flex items-center">{children}</div>
     </div>
   );

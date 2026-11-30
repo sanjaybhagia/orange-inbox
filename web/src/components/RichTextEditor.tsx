@@ -1,5 +1,6 @@
 "use client";
 
+import { Bold, Italic, Link2, List, ListOrdered, Redo2, Table, Underline, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
@@ -626,54 +627,54 @@ function Toolbar() {
   }, [editor]);
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5 border-y border-neutral-200 dark:border-neutral-800 px-2 py-1.5 bg-neutral-50 dark:bg-neutral-900/40">
+    <div className="flex items-center gap-0.5 overflow-x-auto border-y border-neutral-100 dark:border-neutral-900 px-2 py-1">
       <ToolbarButton
         active={isBold}
         title="Bold (⌘B)"
         onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "bold")}
       >
-        <span className="font-semibold">B</span>
+        <Bold size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarButton
         active={isItalic}
         title="Italic (⌘I)"
         onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "italic")}
       >
-        <span className="italic">I</span>
+        <Italic size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarButton
         active={isUnderline}
         title="Underline (⌘U)"
         onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, "underline")}
       >
-        <span className="underline">U</span>
+        <Underline size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarSep />
       <ToolbarButton
         title="Bulleted list"
         onClick={() => editor.dispatchCommand(INSERT_UNORDERED_LIST_COMMAND, undefined)}
       >
-        •
+        <List size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarButton
         title="Numbered list"
         onClick={() => editor.dispatchCommand(INSERT_ORDERED_LIST_COMMAND, undefined)}
       >
-        1.
+        <ListOrdered size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarSep />
       <ToolbarButton active={isLink} title={isLink ? "Remove link" : "Insert link"} onClick={toggleLink}>
-        🔗
+        <Link2 size={17} strokeWidth={2} />
       </ToolbarButton>
       <ToolbarButton title="Insert table" onClick={insertTable}>
-        ▦
+        <Table size={17} strokeWidth={2} />
       </ToolbarButton>
       <div className="ml-auto flex items-center gap-0.5">
         <ToolbarButton title="Undo (⌘Z)" onClick={() => editor.dispatchCommand(UNDO_COMMAND, undefined)}>
-          ↶
+          <Undo2 size={17} strokeWidth={2} />
         </ToolbarButton>
         <ToolbarButton title="Redo (⇧⌘Z)" onClick={() => editor.dispatchCommand(REDO_COMMAND, undefined)}>
-          ↷
+          <Redo2 size={17} strokeWidth={2} />
         </ToolbarButton>
       </div>
     </div>
@@ -698,10 +699,10 @@ function ToolbarButton({
       aria-label={title}
       onMouseDown={e => e.preventDefault()}
       onClick={onClick}
-      className={`min-w-[28px] h-7 px-2 rounded text-sm leading-none flex items-center justify-center ${
+      className={`shrink-0 h-9 w-9 rounded-lg flex items-center justify-center ${
         active
           ? "bg-neutral-200 dark:bg-neutral-800"
-          : "hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 text-neutral-700 dark:text-neutral-300"
+          : "hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 text-neutral-500 dark:text-neutral-400"
       }`}
     >
       {children}
@@ -710,5 +711,5 @@ function ToolbarButton({
 }
 
 function ToolbarSep() {
-  return <div className="mx-1 h-4 w-px bg-neutral-300 dark:bg-neutral-700" />;
+  return <div className="mx-1 h-5 w-px shrink-0 bg-neutral-200 dark:bg-neutral-800" />;
 }
