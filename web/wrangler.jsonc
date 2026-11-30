@@ -91,7 +91,15 @@
     //     Cloudflare Zero Trust dashboard under Access > Applications >
     //     (your app) > Overview.
     "CF_ACCESS_TEAM_DOMAIN": "sanjay-bhagia.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "7ac15bc91ec5ac21a524a65177054fdeaab03cf3d48f703235c6903882b27f08"
+    "CF_ACCESS_AUD": "7ac15bc91ec5ac21a524a65177054fdeaab03cf3d48f703235c6903882b27f08",
+
+    // MCP server at /mcp. Agents authenticate with the Cloudflare Access
+    // service token whose client ID is below (not a secret; the secret stays
+    // with the agent) and act as MCP_USER_EMAIL. MCP_ALLOW_SEND = "true"
+    // adds a send_draft tool; otherwise agents can only prepare drafts.
+    "MCP_SERVICE_TOKEN_CLIENT_ID": "",
+    "MCP_USER_EMAIL": "sanjay.bhagia@gmail.com",
+    "MCP_ALLOW_SEND": "false"
   }
 
   // INTERNAL_SECRET and VAPID_PRIVATE_KEY are provisioned as Worker secrets

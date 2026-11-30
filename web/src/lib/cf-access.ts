@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { getEnv } from "./db";
 
 // Cloudflare Access JWT verification.
@@ -98,6 +98,22 @@ export async function verifyAccessEmail(
   h: Headers,
   config: AccessConfig,
 ): Promise<string | null> {
+  const payload = await verifyAccessToken(h, config);
+  if (!payload) return null;
+  const email = payload.email;
+  if (typeof email !== "string" || !email.trim()) {
+    console.error("CF Access: verified JWT has no email claim");
+    return null;
+  }
+  return email.trim().toLowerCase();
+}
+
+// Verify the Access JWT and return its claims. A person's token carries
+// `email`; a service token's carries `common_name` (its client ID) instead.
+export async function verifyAccessToken(
+  h: Headers,
+  config: AccessConfig,
+): Promise<JWTPayload | null> {
   const token = extractToken(h);
   if (!token) return null;
 
@@ -106,12 +122,7 @@ export async function verifyAccessEmail(
       issuer: config.teamDomain,
       audience: config.aud,
     });
-    const email = payload.email;
-    if (typeof email !== "string" || !email.trim()) {
-      console.error("CF Access: verified JWT has no email claim");
-      return null;
-    }
-    return email.trim().toLowerCase();
+    return payload;
   } catch (err) {
     console.error(
       "CF Access: JWT verification failed:",
