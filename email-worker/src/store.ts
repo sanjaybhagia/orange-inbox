@@ -1,12 +1,10 @@
 import { maybeAutoReply } from "./autoresponder";
-import { categorize } from "./categorize";
 import {
   isThreadMuted,
   upsertThreadIndex,
 } from "./mail-db";
 import { isFirstContact } from "./parse";
 import { evaluateRules } from "./rules";
-import { classify, type TriageContext } from "./triage";
 import type { Env, ParsedMessage } from "./types";
 import type { Recipient } from "./route";
 import type { ThreadMatch } from "./thread";
@@ -123,33 +121,6 @@ export async function storeMessage(
     ? JSON.stringify(parsed.authResults)
     : null;
 
-  // Heuristic auto-categorization (#68). Pure function over ParsedMessage —
-  // no I/O, so we run it inline rather than burning a prepare/bind for it.
-  // Pre-categorizer rows have NULL category and are treated as Primary by
-  // the listing query, so we never need a backfill.
-  const category = categorize(parsed);
-
-  // Two-axis triage classifier (#3, #7). parse.ts produced a first pass
-  // from headers-only signals; here we re-run with the per-user context
-  // (VIP / contacts / mailbox-ownership / first-contact) the email-worker
-  // can resolve via control-DB lookups. Best-effort — a lookup failure
-  // degrades to the headers-only classification rather than blocking
-  // ingest.
-  const triageCtx = await loadTriageContext(env, recipient.mailboxId, fromAddrLower, firstContact);
-  const triage = classify(parsed, triageCtx);
-
-  // Opt-in auto-archive (0055). If the mailbox owner turned it on, file new
-  // marketing/quiet threads straight to archived — same inbox suppression as
-  // muted mail (no unread bump, no push), plus a timestamp the digest banner
-  // reads. Restricted to NEW threads so a stray bulk message can never sweep
-  // an active human conversation, and to (marketing & !action) so receipts /
-  // verifies that still want a click (the "Bulk action" lane) stay visible.
-  const autoArchive =
-    thread.isNew &&
-    triage.isMarketing &&
-    !triage.isActionItem &&
-    (await ownerWantsAutoArchive(env, recipient.mailboxId));
-
   stmts.push(
     mailDb
       .prepare(
@@ -157,13 +128,9 @@ export async function storeMessage(
          (id, thread_id, mailbox_id, message_id_header, in_reply_to, references_chain,
           direction, from_addr, from_name, to_json, cc_json, bcc_json,
           subject, date, snippet, raw_r2_key, html_r2_key, text_body, read, starred,
-          auth_results, first_contact, reply_to_addr,
-          list_unsub_url, list_unsub_mailto, list_unsub_one_click, category,
-          is_marketing, is_action_item)
+          auth_results, first_contact, reply_to_addr)
          VALUES (?, ?, ?, ?, ?, ?, 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0,
-                 ?, ?, ?,
-                 ?, ?, ?, ?,
-                 ?, ?)`,
+                 ?, ?, ?)`,
       )
       .bind(
         messageId,
@@ -186,12 +153,6 @@ export async function storeMessage(
         authResultsJson,
         firstContact ? 1 : 0,
         parsed.replyToAddr,
-        parsed.listUnsubUrl,
-        parsed.listUnsubMailto,
-        parsed.listUnsubOneClick ? 1 : 0,
-        category,
-        triage.isMarketing ? 1 : 0,
-        triage.isActionItem ? 1 : 0,
       ),
   );
 
@@ -247,9 +208,8 @@ export async function storeMessage(
       // Muted threads and mail from blocked senders don't bump unread and
       // stay archived — they shouldn't re-surface in the inbox just because
       // a new message arrived.
-      unreadDelta: suppress || autoArchive ? 0 : 1,
-      forceArchived: suppress || autoArchive,
-      autoArchivedAt: autoArchive ? dateSeconds : undefined,
+      unreadDelta: suppress ? 0 : 1,
+      forceArchived: suppress,
       lastMessageId: messageId,
       lastSubject: parsed.subject || null,
       lastFromAddr: parsed.from.addr,
@@ -306,7 +266,7 @@ export async function storeMessage(
   // If a terminal rule fired (archive/delete), the thread row is either
   // archived or gone — neither case wants a push notification. Detect by
   // re-reading threads_index; missing or archived = suppress.
-  let suppressPush = suppress || autoArchive;
+  let suppressPush = suppress;
   if (ruleApplied && !suppressPush) {
     const post = await env.DB
       .prepare("SELECT archived FROM threads_index WHERE thread_id = ?")
@@ -331,112 +291,6 @@ export async function storeMessage(
   ctx.waitUntil(maybeAutoReply(env, recipient.mailboxId, parsed));
 
   return { messageId, threadId: thread.threadId, duplicate: false };
-}
-
-// Per-message context for the triage classifier (#3 / #7). All three of
-// the lookups (VIP membership, sender-domain-in-contacts, mailbox
-// ownership) hit the control DB; any one of them failing falls back to
-// `false` for that signal so a degraded control DB can never block mail
-// ingestion. firstContact is computed upstream and passed in unchanged.
-async function loadTriageContext(
-  env: Env,
-  mailboxId: string,
-  fromAddrLower: string,
-  firstContact: boolean,
-): Promise<TriageContext> {
-  let fromAddrIsVip = false;
-  let senderDomainInContacts = false;
-  let mailboxIsOwned = false;
-
-  try {
-    // VIP is keyed on (user_id, addr) but we don't have a user here — VIPs
-    // are a per-recipient construct. For shared mailboxes there may be
-    // multiple users; we count the address as VIP if ANY owner of this
-    // mailbox has it on their list. That's the same liberal definition the
-    // notification path uses for VIP-bypass-DnD.
-    const vip = await env.DB
-      .prepare(
-        `SELECT 1 AS hit
-           FROM vip_senders v
-           INNER JOIN user_mailbox_access uma
-                   ON uma.user_id = v.user_id
-                  AND uma.mailbox_id = ?
-          WHERE v.addr = ?
-          LIMIT 1`,
-      )
-      .bind(mailboxId, fromAddrLower)
-      .first<{ hit: number }>();
-    fromAddrIsVip = vip !== null;
-  } catch (err) {
-    console.warn("triage: VIP lookup failed", err);
-  }
-
-  try {
-    const atIdx = fromAddrLower.lastIndexOf("@");
-    const fromDomain = atIdx > 0 ? fromAddrLower.slice(atIdx + 1) : "";
-    if (fromDomain) {
-      const row = await env.DB
-        .prepare(
-          `SELECT 1 AS hit FROM contacts
-            WHERE mailbox_id = ? AND email_lc LIKE ?
-            LIMIT 1`,
-        )
-        .bind(mailboxId, `%@${fromDomain}`)
-        .first<{ hit: number }>();
-      senderDomainInContacts = row !== null;
-    }
-  } catch (err) {
-    console.warn("triage: contacts lookup failed", err);
-  }
-
-  try {
-    // Mailbox is "owned" if at least one user has owner role on it. That
-    // matches the semantics the spec calls out — replies-expected business
-    // mail to a mailbox you control.
-    const row = await env.DB
-      .prepare(
-        `SELECT 1 AS hit FROM user_mailbox_access
-          WHERE mailbox_id = ? AND role = 'owner'
-          LIMIT 1`,
-      )
-      .bind(mailboxId)
-      .first<{ hit: number }>();
-    mailboxIsOwned = row !== null;
-  } catch (err) {
-    console.warn("triage: mailbox-owner lookup failed", err);
-  }
-
-  return {
-    senderDomainInContacts,
-    fromAddrIsVip,
-    firstContact,
-    mailboxIsOwned,
-  };
-}
-
-// Auto-archive opt-in (0055). True when an OWNER of this mailbox has turned on
-// auto_archive_marketing in their preferences. Best-effort: a lookup failure
-// degrades to "off" so a transient DB hiccup never silently files mail away.
-// Scoped to role='owner' so a shared viewer's preference can't change what the
-// owner sees in their own inbox.
-async function ownerWantsAutoArchive(env: Env, mailboxId: string): Promise<boolean> {
-  try {
-    const row = await env.DB
-      .prepare(
-        `SELECT up.auto_archive_marketing AS v
-           FROM user_mailbox_access uma
-           JOIN user_preferences up ON up.user_id = uma.user_id
-          WHERE uma.mailbox_id = ? AND uma.role = 'owner'
-            AND up.auto_archive_marketing = 1
-          LIMIT 1`,
-      )
-      .bind(mailboxId)
-      .first<{ v: number }>();
-    return row?.v === 1;
-  } catch (err) {
-    console.error("ownerWantsAutoArchive lookup failed", err);
-    return false;
-  }
 }
 
 async function notifyWebOfNewMessage(

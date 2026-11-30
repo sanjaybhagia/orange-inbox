@@ -14,18 +14,12 @@ import ReplySplitButton from "./ReplySplitButton";
 import RelativeTime from "./RelativeTime";
 import ThreadActions from "./ThreadActions";
 import ThreadNotes from "./ThreadNotes";
-import ThreadSummary from "./ThreadSummary";
 import MessageHtmlFrame from "./MessageHtmlFrame";
 import MessageMenu from "./MessageMenu";
-import UnsubscribeButton from "./UnsubscribeButton";
 
 interface Props {
   detail: ThreadDetail;
   mailboxId: string;
-  // Set of from-addresses (lowercase) the current user has marked VIP.
-  // Empty set when the user has no VIPs. Drives the avatar halo and the
-  // "Add to / Remove from VIPs" item in MessageMenu.
-  vipAddrs: Set<string>;
   // Address-book lookup. Drives the "In contacts" sender badge and the
   // contact-domain comparison inside checkLookalike (warns when a sender's
   // domain is a typo of a domain you actually correspond with).
@@ -41,7 +35,6 @@ interface Props {
 export default function ThreadView({
   detail,
   mailboxId,
-  vipAddrs,
   contacts,
   currentUserId,
   assignment,
@@ -50,12 +43,6 @@ export default function ThreadView({
   const { thread, messages } = detail;
   const subject = messages[0]?.subject || thread.subject_normalized;
   const lastInbound = [...messages].reverse().find(m => m.direction === "inbound");
-  // Only attempt a summary for threads where one earns its keep — a multi-
-  // message conversation, or a single long message. Short single notes are
-  // already their own summary, so we skip the fetch entirely. Mirrors the
-  // server-side guard in getThreadSummary.
-  const worthSummarising =
-    messages.length > 1 || (messages[0]?.text_body?.length ?? 0) >= 600;
 
   return (
     <article className="flex-1 overflow-y-auto">
@@ -190,7 +177,6 @@ export default function ThreadView({
         </div>
       </header>
 
-      {worthSummarising && <ThreadSummary threadId={thread.id} />}
 
       {thread.muted === 1 && (
         <div className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 px-4 py-2 sm:px-6 text-xs text-neutral-600 dark:text-neutral-400">
@@ -228,11 +214,10 @@ export default function ThreadView({
       <MessageThread
         defaultExpandedIds={defaultExpandedIds(messages)}
         messages={messages.map(m => ({
-          summary: summarizeMessage(m, vipAddrs),
+          summary: summarizeMessage(m),
           full: (
             <MessageBlock
               m={m}
-              isVip={vipAddrs.has(m.from_addr.trim().toLowerCase())}
               contacts={contacts}
             />
           ),
@@ -259,24 +244,21 @@ function defaultExpandedIds(messages: ThreadMessage[]): string[] {
   return [messages[messages.length - 1].id];
 }
 
-function summarizeMessage(m: ThreadMessage, vipAddrs: Set<string>): MessageSummary {
+function summarizeMessage(m: ThreadMessage): MessageSummary {
   return {
     id: m.id,
     senderText: senderLabel(m.from_addr, m.from_name),
     senderAddr: m.from_addr || "",
     snippet: (m.snippet || m.text_body || "").replace(/\s+/g, " ").trim(),
     date: formatFullDate(m.date),
-    isVip: vipAddrs.has(m.from_addr.trim().toLowerCase()),
   };
 }
 
 function MessageBlock({
   m,
-  isVip,
   contacts,
 }: {
   m: ThreadMessage;
-  isVip: boolean;
   contacts: ContactsLookup;
 }) {
   const to = parseAddrs(m.to_json);
@@ -323,19 +305,12 @@ function MessageBlock({
   // matching contact row. Outbound from the user themselves never gets a
   // pill (that's *your* time).
   const senderTz = isInbound ? contacts.tzByEmail.get(fromAddrLc) : undefined;
-  // RFC 2369/8058 unsubscribe chip — appears for inbound newsletters when
-  // we extracted at least one unsubscribe target at ingest. Outbound
-  // messages don't carry unsubscribe metadata so the chip never renders.
-  const hasUnsubTarget =
-    isInbound && (m.list_unsub_url || m.list_unsub_mailto);
-  const showUnsub = hasUnsubTarget && m.unsubscribed_at == null;
-  const showUnsubbedPill = hasUnsubTarget && m.unsubscribed_at != null;
 
   return (
     <section className="px-4 py-4 sm:px-6 sm:py-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="flex items-start gap-3 min-w-0 flex-1">
-          <Avatar seed={avatarSeed} label={senderText} size="lg" title={m.from_addr} vip={isVip} />
+          <Avatar seed={avatarSeed} label={senderText} size="lg" title={m.from_addr} />
           <div className="min-w-0">
             <div className="text-sm font-medium break-words flex flex-wrap items-center gap-x-2 gap-y-1">
               {m.from_name && m.from_name.trim() ? (
@@ -370,17 +345,8 @@ function MessageBlock({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {(showUnsub || showUnsubbedPill) && (
-            <UnsubscribeButton
-              messageId={m.id}
-              alreadyUnsubscribed={!!showUnsubbedPill}
-            />
-          )}
-          {isOutbound && m.tracking_token && (
-            <ReadReceiptPill count={m.read_count} lastOpenedAt={m.last_opened_at} />
-          )}
           <span className="text-xs text-neutral-500">{formatFullDate(m.date)}</span>
-          <MessageMenu messageId={m.id} fromAddr={m.from_addr} direction={m.direction} isVip={isVip} />
+          <MessageMenu messageId={m.id} fromAddr={m.from_addr} direction={m.direction} />
         </div>
       </div>
 
@@ -496,62 +462,6 @@ function domainOf(addr: string): string | null {
   const at = addr.lastIndexOf("@");
   if (at === -1) return null;
   return addr.slice(at + 1).toLowerCase() || null;
-}
-
-// Read-receipt pill (#69). Rendered only on outbound messages whose
-// tracking_token is non-null — i.e. the sender had "Track opens" enabled
-// when this message went out. We deliberately do NOT render anything when
-// count=0; an empty pill saying "Not yet read" reads as noise on every
-// just-sent outbound, and "still ✓ pending" is the obvious default. Once
-// the recipient opens, the pill flips on.
-//
-// Note (limitation): some mail clients fetch images through privacy proxies
-// (Gmail does this by default). We see the proxy's IP, not the recipient's,
-// and the count still increments. Mail clients that strip remote images
-// outright (orange-inbox itself does this — see issue #11) won't fire the
-// open at all, so a "0 reads" pill against an actually-read message is the
-// expected outcome there. Worth documenting; no way around it.
-function ReadReceiptPill({
-  count,
-  lastOpenedAt,
-}: {
-  count: number;
-  lastOpenedAt: number | null;
-}) {
-  if (count === 0) {
-    return (
-      <span
-        className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-1.5 py-px text-[10px] font-medium text-neutral-600 dark:text-neutral-400"
-        title="You enabled read receipts on this message. The pill will update when (and if) the recipient's mail client loads remote images."
-      >
-        <span aria-hidden className="mr-0.5">{"◌"}</span>
-        Track opens
-      </span>
-    );
-  }
-  const lastLabel = lastOpenedAt ? formatLastOpened(lastOpenedAt) : null;
-  const tooltip = lastOpenedAt
-    ? `Last opened ${new Date(lastOpenedAt * 1000).toLocaleString()}`
-    : undefined;
-  return (
-    <span
-      className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 px-1.5 py-px text-[10px] font-medium"
-      title={tooltip}
-    >
-      <span aria-hidden className="mr-0.5">{"✓"}</span>
-      Read {count}× {lastLabel ? `· ${lastLabel}` : ""}
-    </span>
-  );
-}
-
-function formatLastOpened(unixSec: number): string {
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}d ago`;
-  const d = new Date(unixSec * 1000);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function InContactsChip() {

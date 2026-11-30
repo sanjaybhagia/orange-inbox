@@ -5,8 +5,6 @@ import { useRouter } from "next/navigation";
 import type { DomainRow } from "@/lib/queries";
 import type { Identity } from "@/lib/identities";
 import type { LabelRow } from "@/lib/labels";
-import type { InboxLayoutRow } from "@/lib/inbox-layouts";
-import type { SavedSearchRow } from "@/lib/saved-searches";
 import {
   DEFAULT_PREFERENCES,
   encodePreferencesCookie,
@@ -15,16 +13,9 @@ import {
   type Theme,
   type UserPreferences,
 } from "@/lib/preferences";
-import type {
-  DomainRow as StorageDomainRow,
-  SenderRow as StorageSenderRow,
-  ThreadRow as StorageThreadRow,
-} from "@/lib/storage-stats";
-import { formatBytes } from "@/lib/format";
 import { APP_VERSION } from "@/lib/version";
 import AddMailboxDialog from "./AddMailboxDialog";
 import AuditLogView from "./AuditLogView";
-import InboxLayoutEditor from "./InboxLayoutEditor";
 import LabelChip from "./LabelChip";
 import PushNotificationToggle from "./PushNotificationToggle";
 import RichTextEditor from "./RichTextEditor";
@@ -46,8 +37,6 @@ interface Props {
   memberIdentities: Identity[];
   isAdmin: boolean;
   initialUndoSendSeconds: number;
-  initialInboxLayouts: InboxLayoutRow[];
-  savedSearches: SavedSearchRow[];
 }
 
 const PRESET_COLORS: (string | null)[] = [
@@ -70,8 +59,6 @@ export default function SettingsManager({
   memberIdentities,
   isAdmin,
   initialUndoSendSeconds,
-  initialInboxLayouts,
-  savedSearches,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasOwnedMailboxes = ownedIdentities.length > 0;
@@ -178,15 +165,6 @@ export default function SettingsManager({
             />
           </div>
           <div data-settings-section>
-            <InboxLayoutEditor
-              initialLayouts={initialInboxLayouts}
-              savedSearches={savedSearches}
-            />
-          </div>
-          <div data-settings-section>
-            <InboxSection id="inbox" />
-          </div>
-          <div data-settings-section>
             <BlockedSendersSection id="blocked-senders" />
           </div>
           <div data-settings-section>
@@ -203,11 +181,6 @@ export default function SettingsManager({
           <div data-settings-section>
             <ExportSection id="export" ownedIdentities={ownedIdentities} />
           </div>
-          {isAdmin && (
-            <div data-settings-section>
-              <StorageSection id="storage" />
-            </div>
-          )}
           <div data-settings-section><AppearanceSection id="appearance" /></div>
           <div data-settings-section><AboutSection id="about" /></div>
         </div>
@@ -224,97 +197,6 @@ const UNDO_SEND_OPTIONS: { value: number; label: string }[] = [
   { value: 30, label: "30 seconds" },
 ];
 
-// Inbox automation (#auto-archive). Today this is the opt-in auto-archive of
-// the marketing/no-action lane; future inbox-side automation toggles can join
-// it here. Off by default — the email-worker reads the saved preference and
-// files new (marketing & !action) threads straight to archived on arrival.
-function InboxSection({ id }: { id: string }) {
-  const [autoArchive, setAutoArchive] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startSaveTransition] = useTransition();
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/me/preferences");
-        if (cancelled || !res.ok) {
-          setLoaded(true);
-          return;
-        }
-        const j = (await res.json()) as {
-          preferences: { auto_archive_marketing?: boolean };
-        };
-        if (!cancelled) {
-          setAutoArchive(!!j.preferences.auto_archive_marketing);
-          setLoaded(true);
-        }
-      } catch {
-        if (!cancelled) setLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  function change(next: boolean) {
-    setError(null);
-    setAutoArchive(next);
-    startSaveTransition(async () => {
-      const res = await fetch("/api/me/preferences", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ auto_archive_marketing: next }),
-      });
-      if (!res.ok) {
-        const b = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(b.error ?? `Save failed (${res.status})`);
-        // Roll back the optimistic flip so the toggle matches server truth.
-        setAutoArchive(!next);
-        return;
-      }
-      setSavedAt(Date.now());
-    });
-  }
-
-  return (
-    <section id={id} className="scroll-mt-4">
-      <SectionHeader
-        title="Inbox"
-        description="How new mail is triaged before you see it."
-      />
-      <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-4">
-        <label className="flex items-start gap-3 text-sm">
-          <input
-            type="checkbox"
-            checked={autoArchive}
-            onChange={e => change(e.target.checked)}
-            disabled={!loaded || pending}
-            className="mt-0.5"
-          />
-          <span className="flex-1">
-            <span className="font-medium">Auto-archive newsletters &amp; promotions</span>
-            <span className="mt-1 block text-xs text-neutral-500">
-              When on, brand-new threads classified as marketing with no action needed (the &ldquo;Newsletters&rdquo; lane) skip the inbox and go straight to Archive — no unread badge, no notification. Receipts and verifications that still want a click (the &ldquo;Bulk action&rdquo; lane) are left alone.
-            </span>
-            <span className="mt-1 block text-xs text-neutral-500">
-              Nothing is deleted: archived mail stays searchable and shows up under <span className="font-medium">Archived</span>. Only applies to mailboxes you own.
-            </span>
-          </span>
-        </label>
-        <div className="mt-2 text-xs text-neutral-500 flex items-center gap-2">
-          {pending && <span>Saving…</span>}
-          {!pending && savedAt && <span>Saved</span>}
-          {error && <span className="text-red-600">{error}</span>}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function SendingSection({
   id,
   initialUndoSendSeconds,
@@ -326,41 +208,6 @@ function SendingSection({
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-
-  // Track-opens default (#69). Loaded async from /api/me/preferences — the
-  // user's preferences row is the source of truth. We keep the undo-send
-  // and track-opens controls in the same section since both are about
-  // "what happens when you press Send by default".
-  const [trackOpens, setTrackOpens] = useState(false);
-  const [trackOpensLoaded, setTrackOpensLoaded] = useState(false);
-  const [trackOpensSavedAt, setTrackOpensSavedAt] = useState<number | null>(null);
-  const [trackOpensError, setTrackOpensError] = useState<string | null>(null);
-  const [trackOpensPending, startTrackOpensTransition] = useTransition();
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/me/preferences");
-        if (cancelled || !res.ok) {
-          setTrackOpensLoaded(true);
-          return;
-        }
-        const j = (await res.json()) as {
-          preferences: { default_track_opens?: boolean };
-        };
-        if (!cancelled) {
-          setTrackOpens(!!j.preferences.default_track_opens);
-          setTrackOpensLoaded(true);
-        }
-      } catch {
-        if (!cancelled) setTrackOpensLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   function change(next: number) {
     setError(null);
@@ -377,24 +224,6 @@ function SendingSection({
         return;
       }
       setSavedAt(Date.now());
-    });
-  }
-
-  function changeTrackOpens(next: boolean) {
-    setTrackOpensError(null);
-    setTrackOpens(next);
-    startTrackOpensTransition(async () => {
-      const res = await fetch("/api/me/preferences", {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ default_track_opens: next }),
-      });
-      if (!res.ok) {
-        const b = (await res.json().catch(() => ({}))) as { error?: string };
-        setTrackOpensError(b.error ?? `Save failed (${res.status})`);
-        return;
-      }
-      setTrackOpensSavedAt(Date.now());
     });
   }
 
@@ -426,31 +255,6 @@ function SendingSection({
             {isPending && <span>Saving…</span>}
             {!isPending && savedAt && <span>Saved</span>}
             {error && <span className="text-red-600">{error}</span>}
-          </div>
-        </div>
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-4">
-          <label className="flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              checked={trackOpens}
-              onChange={e => changeTrackOpens(e.target.checked)}
-              disabled={!trackOpensLoaded || trackOpensPending}
-              className="mt-0.5"
-            />
-            <span className="flex-1">
-              <span className="font-medium">Track opens by default</span>
-              <span className="mt-1 block text-xs text-neutral-500">
-                When on, new compose windows start with the &ldquo;Track opens&rdquo; toggle pre-checked. The outbound HTML body carries a 1×1 tracking pixel so we can record when (and how often) the recipient&apos;s mail client loads it.
-              </span>
-              <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
-                Privacy trade-off: trackers like this are widely considered intrusive and many mail clients (including this one&apos;s inbound view) strip remote images by default. Leave this off unless you have a specific reason to need read receipts on every send.
-              </span>
-            </span>
-          </label>
-          <div className="mt-2 text-xs text-neutral-500 flex items-center gap-2">
-            {trackOpensPending && <span>Saving…</span>}
-            {!trackOpensPending && trackOpensSavedAt && <span>Saved</span>}
-            {trackOpensError && <span className="text-red-600">{trackOpensError}</span>}
           </div>
         </div>
       </div>
@@ -2163,171 +1967,6 @@ function GlobeIcon() {
       <path d="M3 12h18" />
       <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18" />
     </svg>
-  );
-}
-
-// Admin-only Storage Explorer — top senders / threads / per-domain summary.
-// Lazy-loads from /api/storage/explorer on first mount because the queries
-// fan out across every mail DB and shouldn't run on every settings page hit.
-function StorageSection({ id }: { id: string }) {
-  const [data, setData] = useState<{
-    senders: StorageSenderRow[];
-    threads: StorageThreadRow[];
-    domains: StorageDomainRow[];
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/storage/explorer");
-        if (!res.ok) {
-          if (!cancelled) setError(`Failed to load (${res.status})`);
-          return;
-        }
-        const j = (await res.json()) as {
-          senders: StorageSenderRow[];
-          threads: StorageThreadRow[];
-          domains: StorageDomainRow[];
-        };
-        if (!cancelled) setData(j);
-      } catch {
-        if (!cancelled) setError("Failed to load storage stats");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const totalBytes = data?.domains.reduce((s, d) => s + d.bytes, 0) ?? 0;
-  const totalThreads = data?.domains.reduce((s, d) => s + d.thread_count, 0) ?? 0;
-  const totalMessages = data?.domains.reduce((s, d) => s + d.msg_count, 0) ?? 0;
-
-  return (
-    <section id={id} className="scroll-mt-4">
-      <SectionHeader
-        title="Storage"
-        description={
-          data
-            ? `${formatBytes(totalBytes)} across ${totalThreads.toLocaleString()} threads / ${totalMessages.toLocaleString()} messages. Bytes are LENGTH(text_body) + attachment sizes; raw .eml and rendered HTML in R2 are excluded, so treat as a relative ranking.`
-            : "Top senders, threads, and per-domain summary across all mail DBs."
-        }
-      />
-      {error ? (
-        <div className="rounded-md border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-900/20 px-4 py-3 text-xs text-rose-800 dark:text-rose-300">
-          {error}
-        </div>
-      ) : data === null ? (
-        <div className="rounded-md border border-neutral-200 dark:border-neutral-800 px-4 py-8 text-sm text-neutral-500 text-center">
-          Loading…
-        </div>
-      ) : (
-        <div className="space-y-8">
-          <StorageTable
-            title="Top senders by storage"
-            empty="No messages yet."
-            columns={["Sender", "Messages", "Storage"]}
-            align={["left", "right", "right"]}
-            rows={data.senders.map(s => [
-              <span key="addr" className="truncate inline-block max-w-[28rem] align-bottom">
-                {s.from_addr || <span className="italic text-neutral-500">(unknown)</span>}
-              </span>,
-              s.msg_count.toLocaleString(),
-              formatBytes(s.bytes),
-            ])}
-          />
-          <StorageTable
-            title="Top threads by storage"
-            empty="No threads yet."
-            columns={["Subject", "Mailbox", "Messages", "Storage"]}
-            align={["left", "left", "right", "right"]}
-            rows={data.threads.map(t => [
-              <span key="subj" className="truncate inline-block max-w-[24rem] align-bottom">
-                {t.subject?.trim() || <span className="italic text-neutral-500">(no subject)</span>}
-              </span>,
-              <span key="mbox" className="truncate inline-block max-w-[14rem] align-bottom text-neutral-600 dark:text-neutral-400">
-                {t.mailbox_label ?? <span className="italic text-neutral-500">(missing index row)</span>}
-              </span>,
-              t.msg_count.toLocaleString(),
-              formatBytes(t.bytes),
-            ])}
-          />
-          <StorageTable
-            title="By sender domain"
-            empty="No messages yet."
-            columns={["Domain", "Threads", "Messages", "Storage"]}
-            align={["left", "right", "right", "right"]}
-            rows={data.domains.map(d => [
-              d.domain,
-              d.thread_count.toLocaleString(),
-              d.msg_count.toLocaleString(),
-              formatBytes(d.bytes),
-            ])}
-          />
-        </div>
-      )}
-    </section>
-  );
-}
-
-function StorageTable({
-  title,
-  empty,
-  columns,
-  align,
-  rows,
-}: {
-  title: string;
-  empty: string;
-  columns: string[];
-  align: ("left" | "right")[];
-  rows: React.ReactNode[][];
-}) {
-  return (
-    <div className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-        {title}
-      </h3>
-      {rows.length === 0 ? (
-        <p className="text-sm text-neutral-500">{empty}</p>
-      ) : (
-        <div className="overflow-x-auto rounded-md border border-neutral-200 dark:border-neutral-800">
-          <table className="w-full text-sm border-collapse">
-            <thead className="bg-neutral-50 dark:bg-neutral-900/50">
-              <tr className="text-xs uppercase tracking-wider text-neutral-500">
-                {columns.map((c, i) => (
-                  <th
-                    key={c}
-                    className={`py-2 px-3 font-medium ${align[i] === "right" ? "text-right" : "text-left"}`}
-                  >
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, idx) => (
-                <tr
-                  key={idx}
-                  className="border-t border-neutral-200 dark:border-neutral-800"
-                >
-                  {row.map((cell, ci) => (
-                    <td
-                      key={ci}
-                      className={`py-2 px-3 ${align[ci] === "right" ? "text-right tabular-nums" : ""}`}
-                    >
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
   );
 }
 

@@ -41,36 +41,6 @@ const RichTextEditor = dynamic(() => import("./RichTextEditor"), {
   ),
 });
 
-// #66 Confidential passcode format — kept in sync with lib/send.ts. 8
-// characters from a 31-symbol unambiguous alphabet (A–Z minus I/O/L, digits
-// 2–9), ~40 bits of entropy. We can't import the server helper here (send.ts
-// pulls in next/headers and other server-only modules), so the alphabet and
-// generator are mirrored client-side. The server re-validates on send.
-const CONFIDENTIAL_PASSCODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const CONFIDENTIAL_PASSCODE_LENGTH = 8;
-const CONFIDENTIAL_PASSCODE_RE = new RegExp(
-  `^[${CONFIDENTIAL_PASSCODE_ALPHABET}]{${CONFIDENTIAL_PASSCODE_LENGTH}}$`,
-);
-
-// Mint a confidential passcode with the browser CSPRNG. Rejection-samples
-// random bytes to avoid modulo bias (same approach as the server helper).
-function generateConfidentialPasscode(): string {
-  const alphabet = CONFIDENTIAL_PASSCODE_ALPHABET;
-  const n = alphabet.length;
-  const limit = 256 - (256 % n);
-  let out = "";
-  while (out.length < CONFIDENTIAL_PASSCODE_LENGTH) {
-    const buf = new Uint8Array(CONFIDENTIAL_PASSCODE_LENGTH);
-    crypto.getRandomValues(buf);
-    for (const b of buf) {
-      if (b >= limit) continue;
-      out += alphabet[b % n];
-      if (out.length === CONFIDENTIAL_PASSCODE_LENGTH) break;
-    }
-  }
-  return out;
-}
-
 export interface ComposeOpenArgs {
   replyToMessageId?: string;
   preferredMailboxId?: string;
@@ -158,16 +128,11 @@ interface UndoToastState {
 export default function ComposeProvider({
   identities,
   undoSendSeconds,
-  defaultTrackOpens = false,
   children,
 }: {
   identities: Identity[];
   // 0 = Undo Send disabled; otherwise the configured hold window in seconds.
   undoSendSeconds: number;
-  // Whether new compose modals open with "Track opens" pre-checked. Loaded
-  // from the user's preferences in the server layout; defaults to off so a
-  // privacy-respecting default holds when the prop is absent.
-  defaultTrackOpens?: boolean;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -193,7 +158,6 @@ export default function ComposeProvider({
           key={instanceKey}
           identities={identities}
           undoSendSeconds={undoSendSeconds}
-          defaultTrackOpens={defaultTrackOpens}
           args={args}
           onClose={() => setArgs(null)}
           onQueuedUndoSend={(scheduledId, delaySeconds) =>
@@ -222,14 +186,12 @@ export default function ComposeProvider({
 function ComposeModal({
   identities,
   undoSendSeconds,
-  defaultTrackOpens,
   args,
   onClose,
   onQueuedUndoSend,
 }: {
   identities: Identity[];
   undoSendSeconds: number;
-  defaultTrackOpens: boolean;
   args: ComposeOpenArgs;
   onClose: () => void;
   onQueuedUndoSend: (scheduledId: string, delaySeconds: number) => void;
@@ -309,22 +271,6 @@ function ComposeModal({
   const [sendMenuOpen, setSendMenuOpen] = useState(false);
   const sendMenuRef = useRef<HTMLDivElement | null>(null);
 
-  // #66 Confidential mode state. `confidential` is the user-facing toggle
-  // (off by default). `confidentialTtlDays` picks one of 1/7/30 day windows
-  // for the public /p/c/<token> URL; `confidentialPasscode` is the optional
-  // out-of-band code (empty = no passcode prompt) — an 8-character
-  // alphanumeric code from an unambiguous alphabet, typically minted via the
-  // "Generate" button. The expiry is re-computed on submit (now + ttl), so a
-  // long compose session doesn't shrink the window unexpectedly.
-  //
-  // #69 Track-opens state. `trackOpens` defaults to the user's preference
-  // (Settings → Sending → Track opens by default). The composer still lets
-  // them flip it per-message either way — privacy-by-default by virtue of
-  // the off-by-default preference.
-  const [confidential, setConfidential] = useState(false);
-  const [confidentialTtlDays, setConfidentialTtlDays] = useState<1 | 7 | 30>(7);
-  const [confidentialPasscode, setConfidentialPasscode] = useState("");
-  const [trackOpens, setTrackOpens] = useState(defaultTrackOpens);
   // "Send and archive" only makes sense for replies. We track threadId so
   // the post-send PATCH knows which thread to archive; no-op when null.
   const archiveThreadId = args.threadId ?? null;
@@ -617,28 +563,6 @@ function ComposeModal({
     });
   }
 
-  // #66 — compute the confidential payload right at send time so a long
-  // compose session doesn't shrink the recipient's view window. Returns
-  // undefined when the toggle is off OR when the passcode is malformed
-  // (caller surfaces that as an error). Treating empty-string passcode as
-  // "no passcode" matches the UX of the input — the field is optional.
-  function buildConfidentialField(): { ok: true; value: { expires_at: number; passcode: string | null } | null } | { ok: false; error: string } {
-    if (!confidential) return { ok: true, value: null };
-    const ttlSec = confidentialTtlDays * 86400;
-    const expires = Math.floor(Date.now() / 1000) + ttlSec;
-    const cleaned = confidentialPasscode.trim().toUpperCase();
-    if (cleaned !== "" && !CONFIDENTIAL_PASSCODE_RE.test(cleaned)) {
-      return {
-        ok: false,
-        error: `Passcode must be ${CONFIDENTIAL_PASSCODE_LENGTH} characters (letters and digits) or blank.`,
-      };
-    }
-    return {
-      ok: true,
-      value: { expires_at: expires, passcode: cleaned === "" ? null : cleaned },
-    };
-  }
-
   function submit(opts?: { archiveAfterSend?: boolean }) {
     setError(null);
     const toList = splitList(to);
@@ -651,16 +575,6 @@ function ComposeModal({
       setError("Body can't be empty");
       return;
     }
-    const confidentialPayload = buildConfidentialField();
-    if (!confidentialPayload.ok) {
-      setError(confidentialPayload.error);
-      return;
-    }
-    // Confidential + track-opens are mutually exclusive: the recipient
-    // never receives the real body, so there's nothing for the tracker to
-    // attach to. Silently strip rather than reject — the UI already greys
-    // out the tracking toggle when confidential is on.
-    const effectiveTrackOpens = trackOpens && !confidential;
     // Archive only fires after a successful send and only when we have a
     // thread to archive. New-compose flows pass undefined → no-op.
     const shouldArchive = !!opts?.archiveAfterSend && !!archiveThreadId;
@@ -686,8 +600,6 @@ function ComposeModal({
             attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
             scheduled_for: scheduledFor,
             kind: "undo_send",
-            confidential: confidentialPayload.value ?? undefined,
-            track_opens: effectiveTrackOpens ? true : undefined,
           }),
         });
         if (!res.ok) {
@@ -714,8 +626,6 @@ function ComposeModal({
         reply_to_message_id: args.replyToMessageId,
         draft_id: draftId ?? undefined,
         attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
-        confidential: confidentialPayload.value ?? undefined,
-        track_opens: effectiveTrackOpens ? true : undefined,
       };
       let res: Response;
       try {
@@ -821,12 +731,6 @@ function ComposeModal({
       setError("Scheduled time must be in the future");
       return;
     }
-    const confidentialPayload = buildConfidentialField();
-    if (!confidentialPayload.ok) {
-      setError(confidentialPayload.error);
-      return;
-    }
-    const effectiveTrackOpens = trackOpens && !confidential;
     startSending(async () => {
       const res = await fetch("/api/scheduled", {
         method: "POST",
@@ -842,8 +746,6 @@ function ComposeModal({
           draft_id: draftId ?? undefined,
           attachment_ids: attachments.length ? attachments.map(a => a.id) : undefined,
           scheduled_for: scheduledForUnix,
-          confidential: confidentialPayload.value ?? undefined,
-          track_opens: effectiveTrackOpens ? true : undefined,
         }),
       });
       if (!res.ok) {
@@ -1175,22 +1077,8 @@ function ComposeModal({
                   </div>
                 </button>
                 <div className="border-t border-neutral-200 dark:border-neutral-800 p-3 space-y-2">
-                  <div className="text-xs uppercase tracking-wider text-neutral-500">Privacy</div>
-                  <PrivacyToggles
-                    confidential={confidential}
-                    onConfidentialChange={setConfidential}
-                    confidentialTtlDays={confidentialTtlDays}
-                    onConfidentialTtlChange={setConfidentialTtlDays}
-                    confidentialPasscode={confidentialPasscode}
-                    onConfidentialPasscodeChange={setConfidentialPasscode}
-                    trackOpens={trackOpens}
-                    onTrackOpensChange={setTrackOpens}
-                  />
-                </div>
-                <div className="border-t border-neutral-200 dark:border-neutral-800 p-3 space-y-2">
                   <div className="text-xs uppercase tracking-wider text-neutral-500">Schedule send</div>
                   <SchedulePresets
-                    recipientEmail={splitList(to)[0] ?? ""}
                     onPick={unix => {
                       setSendMenuOpen(false);
                       schedule(unix);
@@ -1239,135 +1127,6 @@ function ComposeModal({
         </div>
       </footer>
     </ModalShell>
-  );
-}
-
-// ─── Privacy toggles (issue #66 + #69) ─────────────────────────────────────
-//
-// Two related but independent controls in the send-menu dropdown:
-//   - Confidential mode: recipient gets a placeholder body + link; the real
-//     content lives at /p/c/<token> until expiry. Optional 8-character
-//     alphanumeric passcode is shared out-of-band by the sender.
-//   - Track opens: outbound HTML carries a 1×1 PNG that pings the server.
-//     Mutually exclusive with confidential (no real body to attach to).
-//
-// Both default off. Track-opens default can be flipped per-user under
-// Settings → Sending; confidential is always opt-in per-message.
-function PrivacyToggles({
-  confidential,
-  onConfidentialChange,
-  confidentialTtlDays,
-  onConfidentialTtlChange,
-  confidentialPasscode,
-  onConfidentialPasscodeChange,
-  trackOpens,
-  onTrackOpensChange,
-}: {
-  confidential: boolean;
-  onConfidentialChange: (next: boolean) => void;
-  confidentialTtlDays: 1 | 7 | 30;
-  onConfidentialTtlChange: (next: 1 | 7 | 30) => void;
-  confidentialPasscode: string;
-  onConfidentialPasscodeChange: (next: string) => void;
-  trackOpens: boolean;
-  onTrackOpensChange: (next: boolean) => void;
-}) {
-  const tracksDisabled = confidential;
-  return (
-    <div className="space-y-2">
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={confidential}
-          onChange={e => onConfidentialChange(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span className="flex-1">
-          <span className="font-medium">Confidential</span>
-          <span className="block text-xs text-neutral-500">
-            Recipient sees a placeholder + link; the message body never leaves our server.
-          </span>
-        </span>
-      </label>
-      {confidential && (
-        <div className="ml-6 space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs uppercase tracking-wider text-neutral-500">Expires</span>
-            <div className="inline-flex rounded-md border border-neutral-300 dark:border-neutral-700 overflow-hidden text-xs">
-              {[1, 7, 30].map(d => (
-                <button
-                  key={d}
-                  type="button"
-                  aria-pressed={confidentialTtlDays === d}
-                  onClick={() => onConfidentialTtlChange(d as 1 | 7 | 30)}
-                  className={`px-2 py-1 ${
-                    confidentialTtlDays === d
-                      ? "bg-[var(--color-brand)] text-white"
-                      : "hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                  }`}
-                >
-                  {d}d
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className="block text-xs">
-            <span className="uppercase tracking-wider text-neutral-500">Passcode (optional)</span>
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                type="text"
-                inputMode="text"
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                maxLength={CONFIDENTIAL_PASSCODE_LENGTH}
-                placeholder={`${CONFIDENTIAL_PASSCODE_LENGTH} characters`}
-                value={confidentialPasscode}
-                onChange={e =>
-                  onConfidentialPasscodeChange(
-                    e.target.value
-                      .toUpperCase()
-                      .split("")
-                      .filter(ch => CONFIDENTIAL_PASSCODE_ALPHABET.includes(ch))
-                      .join("")
-                      .slice(0, CONFIDENTIAL_PASSCODE_LENGTH),
-                  )
-                }
-                className="w-40 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 px-2 py-1 font-mono tracking-[0.2em] uppercase focus:outline-none focus:border-[var(--color-brand)]"
-              />
-              <button
-                type="button"
-                onClick={() => onConfidentialPasscodeChange(generateConfidentialPasscode())}
-                className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2 py-1 text-[11px] hover:bg-neutral-100 dark:hover:bg-neutral-900"
-              >
-                Generate
-              </button>
-            </div>
-            <span className="block mt-1 text-[11px] text-neutral-500">
-              Share it with the recipient yourself (text/voice). They&apos;ll be prompted on the view page.
-            </span>
-          </label>
-        </div>
-      )}
-      <label
-        className={`flex items-start gap-2 text-sm ${tracksDisabled ? "opacity-50" : ""}`}
-        title={tracksDisabled ? "Not available in Confidential mode" : undefined}
-      >
-        <input
-          type="checkbox"
-          checked={!tracksDisabled && trackOpens}
-          onChange={e => onTrackOpensChange(e.target.checked)}
-          disabled={tracksDisabled}
-          className="mt-0.5"
-        />
-        <span className="flex-1">
-          <span className="font-medium">Track opens</span>
-          <span className="block text-xs text-neutral-500">
-            Notify you when the recipient&apos;s mail client loads the message. Image-stripping clients won&apos;t register.
-          </span>
-        </span>
-      </label>
-    </div>
   );
 }
 
@@ -1726,73 +1485,27 @@ function TemplatePicker({ onPick }: { onPick: (t: TemplateRow) => void }) {
 
 // ─── Smart schedule-send presets ────────────────────────────────────────────
 //
-// Five quick options that cover the bulk of "send this later" use cases:
+// Four quick options that cover the bulk of "send this later" use cases:
 //   - Tomorrow morning (8am local)
 //   - Tomorrow afternoon (1pm local)
 //   - Monday 9am (the next Monday — "this Monday" if it's still in the future)
 //   - Next week (Monday 9am — always at least 7 days out)
-//   - 9am in recipient's TZ (best-effort; falls back to local 9am)
 //
-// All times are computed against the user's wall clock except the last,
-// which calls the recipient-tz endpoint for an inferred offset.
+// All times are computed against the user's wall clock.
 
 interface PresetSpec {
   label: string;
-  unix: number | null;     // null => not yet resolved (loading/inference)
+  unix: number;
   hint: string;            // displayed beneath the label, e.g. "Tomorrow, 8:00 AM"
-  loading?: boolean;
 }
 
 function SchedulePresets({
-  recipientEmail,
   onPick,
   disabled,
 }: {
-  recipientEmail: string;
   onPick: (unix: number) => void;
   disabled: boolean;
 }) {
-  // Inferred recipient TZ offset, in minutes east of UTC. null = loading,
-  // false = inference attempted and impossible (no signal in past mail).
-  // Seeded from `recipientEmail` so we don't need a synchronous setState
-  // inside the effect for the empty-input case.
-  const [recipientOffset, setRecipientOffset] = useState<number | null | false>(
-    recipientEmail ? null : false,
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!recipientEmail) {
-      // No address to look up — render the fallback immediately. The lint
-      // rule against synchronous setState-in-effect is fine to bypass here:
-      // this is a one-shot transition tied to prop change, not a render
-      // loop.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setRecipientOffset(false);
-      return;
-    }
-    setRecipientOffset(null);
-    void (async () => {
-      try {
-        const url = new URL("/api/scheduled/recipient-tz", window.location.origin);
-        url.searchParams.set("email", recipientEmail);
-        const res = await fetch(url.toString());
-        if (!res.ok) {
-          if (!cancelled) setRecipientOffset(false);
-          return;
-        }
-        const j = (await res.json()) as { inferred: { offset_minutes: number } | null };
-        if (cancelled) return;
-        setRecipientOffset(j.inferred ? j.inferred.offset_minutes : false);
-      } catch {
-        if (!cancelled) setRecipientOffset(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [recipientEmail]);
-
   const presets = useMemo<PresetSpec[]>(() => {
     const now = new Date();
     return [
@@ -1800,9 +1513,8 @@ function SchedulePresets({
       buildLocalPreset("Tomorrow afternoon", addDays(atLocalHour(now, 13), 1)),
       buildLocalPreset("Monday 9am", nextMondayAtHour(now, 9, false)),
       buildLocalPreset("Next week", nextMondayAtHour(now, 9, true)),
-      buildRecipientPreset(now, recipientOffset),
     ];
-  }, [recipientOffset]);
+  }, []);
 
   return (
     <ul className="space-y-0.5">
@@ -1810,8 +1522,8 @@ function SchedulePresets({
         <li key={p.label}>
           <button
             type="button"
-            disabled={disabled || p.unix === null || p.loading}
-            onClick={() => p.unix !== null && onPick(p.unix)}
+            disabled={disabled}
+            onClick={() => onPick(p.unix)}
             className="w-full text-left rounded-md px-2 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <div className="flex items-baseline justify-between gap-2">
@@ -1865,51 +1577,6 @@ function buildLocalPreset(label: string, when: Date): PresetSpec {
     minute: "2-digit",
   });
   return { label, unix, hint };
-}
-
-// "9am in recipient's TZ" preset. Computes the next 9am local-to-recipient
-// (next future occurrence) and translates back to UTC using the inferred
-// offset. When inference is loading we render a disabled row; when it
-// failed we fall back to local-time 9am with a callout in the hint.
-function buildRecipientPreset(now: Date, offset: number | null | false): PresetSpec {
-  if (offset === null) {
-    return { label: "9am in recipient's TZ", unix: null, hint: "Inferring…", loading: true };
-  }
-  if (offset === false) {
-    // Fall back to local 9am tomorrow — at least the user gets a working
-    // option rather than a dead button.
-    const fallback = addDays(atLocalHour(now, 9), now.getHours() < 9 ? 0 : 1);
-    return {
-      label: "9am in recipient's TZ",
-      unix: Math.floor(fallback.getTime() / 1000),
-      hint: "TZ unknown — using local 9am",
-    };
-  }
-  // Compute "next 9am" in the recipient's local time. We work with the
-  // current moment in UTC, shift it into recipient-local, advance to the
-  // next 9am there, then shift back.
-  const offsetMs = offset * 60 * 1000;
-  const recipientNow = new Date(now.getTime() + offsetMs);
-  // Build the recipient's local 9am of *their* current day. Because
-  // `recipientNow`'s UTC fields now read as recipient-local clock,
-  // setUTCHours gives us "their" 9am.
-  const target = new Date(recipientNow);
-  target.setUTCHours(9, 0, 0, 0);
-  if (target.getTime() <= recipientNow.getTime()) {
-    // Already past 9am over there — schedule for tomorrow.
-    target.setUTCDate(target.getUTCDate() + 1);
-  }
-  // Shift back to absolute UTC.
-  const unix = Math.floor((target.getTime() - offsetMs) / 1000);
-  const sign = offset >= 0 ? "+" : "-";
-  const abs = Math.abs(offset);
-  const oh = String(Math.floor(abs / 60)).padStart(2, "0");
-  const om = String(abs % 60).padStart(2, "0");
-  return {
-    label: "9am in recipient's TZ",
-    unix,
-    hint: `UTC${sign}${oh}:${om}`,
-  };
 }
 
 // ─── Slash menu (typing "/" in the editor) ─────────────────────────────────

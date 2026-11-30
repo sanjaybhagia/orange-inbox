@@ -50,20 +50,6 @@ export interface ParsedMessage {
   // Bare reply-to address (lowercased, no display name) ONLY when it
   // differs from from.addr; null otherwise. Caller stores verbatim.
   replyToAddr: string | null;
-  // RFC 2369 / 8058 newsletter unsubscribe metadata. Populated from
-  // List-Unsubscribe + List-Unsubscribe-Post when the inbound message is a
-  // mailing-list / newsletter; otherwise all three are empty/false. The
-  // store layer persists these on the messages row so listing + the
-  // Subscriptions aggregation can query them without re-parsing headers.
-  listUnsubUrl: string | null;
-  listUnsubMailto: string | null;
-  listUnsubOneClick: boolean;
-  // 0031: two-axis triage classifier (#3, #7). Populated by parse.ts via
-  // triage.classify() over the headers-only signals. The store layer can
-  // re-classify with additional per-user context (VIP, contacts, mailbox
-  // ownership) before persisting.
-  isMarketing: boolean;
-  isActionItem: boolean;
 }
 
 // Parsed Authentication-Results, kept as a small JSON-friendly shape

@@ -130,16 +130,6 @@ interface ThreadListRow extends Omit<ThreadListItem, "labels"> {
   labels_json: string | null;
 }
 
-// Auto-categorization buckets (#68). NULL category on a message means "this
-// row predates the categorizer" and is treated as Primary by the listing
-// query — see the category filter below.
-export type MessageCategory =
-  | "primary"
-  | "promotions"
-  | "updates"
-  | "social"
-  | "forums";
-
 // Threads in mailboxes the user has read access to. `mailboxId` filters to
 // a single mailbox; absence means "everything I can see" (the All inboxes
 // view). Joining user_mailbox_access enforces visibility, so an unauthorised
@@ -150,21 +140,6 @@ export type MessageCategory =
 // in whichever mail DB the thread was created in (resolved per-thread via
 // `thread_locations`); listing never has to fan out across mail DBs because
 // every field needed for a row in the inbox view is denormalised here.
-//
-// Exception: when `category` is set, we fan out across active mail DBs to
-// collect thread IDs that have ANY message in the requested category, then
-// filter the control-DB listing to that set. NULL-category messages are
-// treated as Primary so the migration didn't need a backfill.
-// Triage predicate (#3 / #7). Filters the listing to threads with at least
-// one inbound message whose (is_marketing, is_action_item) pair matches.
-// Same "any message in the thread matches" semantics the category filter
-// uses — passed in by `listThreadsForTriage` after mapping a quadrant
-// label to a (0|1, 0|1) pair.
-export interface TriageFilter {
-  isMarketing: 0 | 1;
-  isActionItem: 0 | 1;
-}
-
 export async function listThreads(
   userId: string,
   opts: {
@@ -172,15 +147,12 @@ export async function listThreads(
     domainId?: string;
     limit?: number;
     includeMuted?: boolean;
-    // "Show all" should truly show all — including archived threads. Other
-    // views (per-mailbox inbox, triage quadrants) keep archived hidden.
+    // Include archived threads alongside active ones.
     includeArchived?: boolean;
     // Dedicated Archived view — show ONLY archived threads, overriding
     // includeArchived. Used by the /inbox/archived scope so users can browse
     // and restore archived mail.
     archivedOnly?: boolean;
-    category?: MessageCategory;
-    triage?: TriageFilter;
   } = {},
 ): Promise<ThreadListItem[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
@@ -206,35 +178,6 @@ export async function listThreads(
   if (opts.domainId) {
     where.push("mb.domain_id = ?");
     binds.push(opts.domainId);
-  }
-
-  // Category filter (#68). Cross-DB: fan out to every active mail DB,
-  // collect thread IDs whose messages match the requested category, and use
-  // the union as a `ti.thread_id IN (...)` predicate. Primary treats NULL
-  // category as "primary" so old rows surface in the default tab.
-  if (opts.category) {
-    const threadIds = await collectThreadIdsForCategory(opts.category);
-    if (threadIds.length === 0) return [];
-    // SQLite parameter limit is generous (default 100), but we cap the
-    // listing at 200 anyway so a per-mailbox view cannot blow past it. The
-    // up-front cap keeps the IN-list bounded; if more are requested we
-    // truncate to the first N (most-recent — see the per-DB ORDER BY).
-    const capped = threadIds.slice(0, 1000);
-    const placeholders = capped.map(() => "?").join(",");
-    where.push(`ti.thread_id IN (${placeholders})`);
-    binds.push(...capped);
-  }
-
-  // Triage filter (#3 / #7). Same cross-DB fan-out shape as category — fetch
-  // thread IDs whose inbound messages match the (is_marketing, is_action_item)
-  // pair, intersect into a `ti.thread_id IN (...)` predicate.
-  if (opts.triage) {
-    const threadIds = await collectThreadIdsForTriage(opts.triage);
-    if (threadIds.length === 0) return [];
-    const capped = threadIds.slice(0, 1000);
-    const placeholders = capped.map(() => "?").join(",");
-    where.push(`ti.thread_id IN (${placeholders})`);
-    binds.push(...capped);
   }
 
   // Labels per thread come from `thread_labels` (the cache maintained by the
@@ -286,32 +229,6 @@ export async function listThreads(
 
   const { results } = await getDb().prepare(sql).bind(...binds).all<ThreadListRow>();
   return (results ?? []).map(parseThreadListRow);
-}
-
-// Digest count for the auto-archive banner (0055). How many threads the
-// opt-in sweep has filed to Archive across the user's accessible mailboxes
-// within the last `windowSeconds`. Drives the "N filed in the last day ·
-// Review" reassurance banner; only counts threads still archived so a thread
-// the user has since pulled back into the inbox doesn't inflate the number.
-// The time window is evaluated in SQL (unixepoch()) so callers don't need a
-// clock — keeps server components free of impure Date.now() reads.
-export async function countRecentAutoArchived(
-  userId: string,
-  windowSeconds: number,
-): Promise<number> {
-  const row = await getDb()
-    .prepare(
-      `SELECT COUNT(*) AS n
-         FROM threads_index ti
-         INNER JOIN user_mailbox_access uma ON uma.mailbox_id = ti.mailbox_id
-        WHERE uma.user_id = ?
-          AND ti.auto_archived_at IS NOT NULL
-          AND ti.auto_archived_at >= unixepoch() - ?
-          AND ti.archived = 1`,
-    )
-    .bind(userId, windowSeconds)
-    .first<{ n: number }>();
-  return row?.n ?? 0;
 }
 
 function parseThreadListRow(row: ThreadListRow): ThreadListItem {
@@ -396,23 +313,7 @@ export interface ThreadMessage {
   auth_results: string | null;
   first_contact: number;
   reply_to_addr: string | null;
-  // 0019: newsletter unsubscribe metadata extracted at ingest from RFC 2369 /
-  // RFC 8058 headers. The reader UI surfaces an Unsubscribe chip when one
-  // of the URL fields is present and unsubscribed_at is null; once stamped,
-  // the chip flips to "Unsubscribed" and the API short-circuits.
-  list_unsub_url: string | null;
-  list_unsub_mailto: string | null;
-  list_unsub_one_click: number;
-  unsubscribed_at: number | null;
   attachments: AttachmentRow[];
-  // 0033: opt-in read receipt. Non-null on outbound messages where the
-  // sender enabled "Track opens" in the composer. The reader uses
-  // read_count + last_opened_at to render the "Read N times · last {when}"
-  // pill on the sender's view of the outbound message. NULL for messages
-  // sent before the feature shipped or with the toggle off.
-  tracking_token: string | null;
-  read_count: number;
-  last_opened_at: number | null;
 }
 
 // The thread head (visibility check + listing-style fields) comes from the
@@ -454,8 +355,6 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     | "attachments"
     | "sent_by_email"
     | "sent_by_display_name"
-    | "read_count"
-    | "last_opened_at"
   > & {
     sent_by_user_id: string | null;
   };
@@ -466,9 +365,7 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
       `SELECT m.id, m.message_id_header, m.direction, m.from_addr, m.from_name,
               m.to_json, m.cc_json, m.subject, m.date, m.snippet, m.text_body,
               m.html_r2_key, m.read, m.starred, m.sent_by_user_id,
-              m.auth_results, m.first_contact, m.reply_to_addr,
-              m.list_unsub_url, m.list_unsub_mailto, m.list_unsub_one_click,
-              m.unsubscribed_at, m.tracking_token
+              m.auth_results, m.first_contact, m.reply_to_addr
          FROM messages m
         WHERE m.thread_id = ?
         ORDER BY m.date ASC`,
@@ -501,8 +398,8 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     new Set(messageRows.map(m => m.sent_by_user_id).filter((x): x is string => !!x)),
   );
   const senderMap = new Map<string, { email: string | null; display_name: string | null }>();
-  // The sender and read-receipt lookups below each depend
-  // only on messageRows, so they run concurrently and are awaited together.
+  // Started before bucketing attachments and awaited just before the
+  // messages are assembled.
   const senderLookup = (async () => {
     if (senderIds.length > 0) {
       const placeholders = senderIds.map(() => "?").join(",");
@@ -525,191 +422,21 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     else attachmentsByMessage.set(a.message_id, [a]);
   }
 
-  // Read-receipt counts (#69). Outbound messages with a tracking_token get a
-  // (count, last_opened_at) lookup from the control DB so the reader can
-  // render the "Read N times · last {when}" pill. Inbound and no-token
-  // outbound messages skip the round-trip entirely.
-  const trackedMessageIds = messageRows
-    .filter(m => m.direction === "outbound" && !!m.tracking_token)
-    .map(m => m.id);
-  const readStatsByMessageId = new Map<
-    string,
-    { count: number; last: number | null }
-  >();
-  const statsLookup = (async () => {
-    if (trackedMessageIds.length > 0) {
-      const placeholders = trackedMessageIds.map(() => "?").join(",");
-      const { results: statRows } = await getDb()
-        .prepare(
-          `SELECT message_id, COUNT(*) AS count, MAX(opened_at) AS last
-             FROM message_read_events
-            WHERE message_id IN (${placeholders})
-            GROUP BY message_id`,
-        )
-        .bind(...trackedMessageIds)
-        .all<{ message_id: string; count: number; last: number | null }>();
-      for (const s of statRows ?? []) {
-        readStatsByMessageId.set(s.message_id, { count: s.count, last: s.last });
-      }
-    }
-  })();
-  await Promise.all([senderLookup, statsLookup]);
+  await senderLookup;
 
   const messages: ThreadMessage[] = messageRows.map(m => {
     const sender = m.sent_by_user_id ? senderMap.get(m.sent_by_user_id) ?? null : null;
     const { sent_by_user_id: _drop, ...rest } = m;
     void _drop;
-    const stats = readStatsByMessageId.get(m.id);
     return {
       ...rest,
       sent_by_email: sender?.email ?? null,
       sent_by_display_name: sender?.display_name ?? null,
       attachments: attachmentsByMessage.get(m.id) ?? [],
-      read_count: stats?.count ?? 0,
-      last_opened_at: stats?.last ?? null,
     };
   });
 
   return { thread: head, messages };
-}
-
-// ─── Subscriptions (issue #76) ───────────────────────────────────────────
-//
-// One row per (mailbox, sender) where at least one inbound message advertises
-// a List-Unsubscribe mechanism. The page lets the user unsubscribe in bulk:
-// pick a sender → POST the per-message unsubscribe action against the most
-// recent message that still has an unsubscribe target → archive everything
-// from that sender.
-//
-// Aggregation lives in the mail DB(s); we fan out across active DBs and
-// merge in JS so the cross-DB single-D1 case stays trivial. The mailbox
-// access check is applied via a control-DB pre-filter so a sender visible
-// only on a mailbox the user can't see never appears in the result.
-
-export interface SubscriptionRow {
-  mailbox_id: string;
-  mailbox_local_part: string;
-  domain_name: string;
-  from_addr: string;
-  from_name: string | null;
-  message_count: number;
-  unsubscribed_count: number;
-  last_message_at: number;
-  // The latest message from this sender that still has an actionable
-  // unsubscribe target and hasn't already been unsubscribed. NULL if every
-  // such message has already been unsubscribed — UI shows an "All
-  // unsubscribed" badge instead of a button.
-  latest_actionable_message_id: string | null;
-}
-
-export async function listSubscriptionsForUser(
-  userId: string,
-): Promise<SubscriptionRow[]> {
-  // Visible mailboxes — also doubles as the local_part / domain_name lookup
-  // for the result rows so we don't have to re-join the control DB later.
-  const mailboxes = await listMailboxesForUser(userId);
-  if (mailboxes.length === 0) return [];
-
-  const mailboxIds = new Set(mailboxes.map(mb => mb.id));
-  const mailboxMeta = new Map(
-    mailboxes.map(mb => [
-      mb.id,
-      { local_part: mb.local_part, domain_name: mb.domain_name },
-    ]),
-  );
-
-  // Fan out across mail DBs. Each DB returns its slice of (mailbox, addr)
-  // aggregates; we merge by composite key in JS.
-  const { getActiveMailDbs } = await import("./mail-db");
-  const dbs = await getActiveMailDbs();
-
-  type DbRow = {
-    mailbox_id: string;
-    from_addr: string;
-    from_name: string | null;
-    message_count: number;
-    unsubscribed_count: number;
-    last_message_at: number;
-    latest_actionable_message_id: string | null;
-  };
-
-  const merged = new Map<string, DbRow>();
-  for (const { db } of dbs) {
-    const { results } = await db
-      .prepare(
-        // Two aggregates in one pass:
-        //   - count + unsubscribed_count + last_message_at: GROUP BY math.
-        //   - latest_actionable_message_id: id of the most recent message
-        //     from this sender where the unsubscribe target is still
-        //     available AND we haven't already unsubscribed. Picked via a
-        //     correlated subquery; avoids a second round-trip.
-        `SELECT m.mailbox_id,
-                LOWER(m.from_addr) AS from_addr,
-                MAX(m.from_name)   AS from_name,
-                COUNT(*)           AS message_count,
-                SUM(CASE WHEN m.unsubscribed_at IS NULL THEN 0 ELSE 1 END) AS unsubscribed_count,
-                MAX(m.date)        AS last_message_at,
-                (
-                  SELECT m2.id
-                    FROM messages m2
-                   WHERE m2.mailbox_id = m.mailbox_id
-                     AND LOWER(m2.from_addr) = LOWER(m.from_addr)
-                     AND m2.unsubscribed_at IS NULL
-                     AND (m2.list_unsub_url IS NOT NULL OR m2.list_unsub_mailto IS NOT NULL)
-                   ORDER BY m2.date DESC
-                   LIMIT 1
-                ) AS latest_actionable_message_id
-           FROM messages m
-          WHERE m.direction = 'inbound'
-            AND (m.list_unsub_url IS NOT NULL OR m.list_unsub_mailto IS NOT NULL)
-          GROUP BY m.mailbox_id, LOWER(m.from_addr)`,
-      )
-      .all<DbRow>();
-    for (const r of results ?? []) {
-      if (!mailboxIds.has(r.mailbox_id)) continue; // access filter
-      const key = `${r.mailbox_id}|${r.from_addr}`;
-      const prev = merged.get(key);
-      if (!prev) {
-        merged.set(key, r);
-      } else {
-        // Same (mailbox, sender) split across DBs is unusual — would happen
-        // only if a thread has been migrated mid-conversation — but merge
-        // defensively so the surface stays correct.
-        merged.set(key, {
-          mailbox_id: r.mailbox_id,
-          from_addr: r.from_addr,
-          from_name: prev.from_name ?? r.from_name,
-          message_count: prev.message_count + r.message_count,
-          unsubscribed_count: prev.unsubscribed_count + r.unsubscribed_count,
-          last_message_at: Math.max(prev.last_message_at, r.last_message_at),
-          // Pick whichever side has the more recent actionable id; tie
-          // broken arbitrarily on prev (stable-ish across calls).
-          latest_actionable_message_id:
-            prev.latest_actionable_message_id ?? r.latest_actionable_message_id,
-        });
-      }
-    }
-  }
-
-  const out: SubscriptionRow[] = [];
-  for (const r of merged.values()) {
-    const meta = mailboxMeta.get(r.mailbox_id);
-    if (!meta) continue;
-    out.push({
-      mailbox_id: r.mailbox_id,
-      mailbox_local_part: meta.local_part,
-      domain_name: meta.domain_name,
-      from_addr: r.from_addr,
-      from_name: r.from_name,
-      message_count: r.message_count,
-      unsubscribed_count: r.unsubscribed_count,
-      last_message_at: r.last_message_at,
-      latest_actionable_message_id: r.latest_actionable_message_id,
-    });
-  }
-  // Most-recent senders first — typical "manage your subscriptions" sort.
-  out.sort((a, b) => b.last_message_at - a.last_message_at);
-  return out;
 }
 
 // Threads currently assigned to the given user (issue #27). Powers the
@@ -797,84 +524,6 @@ export async function countAssignedToUser(userId: string): Promise<number> {
     .bind(userId)
     .first<{ n: number }>();
   return row?.n ?? 0;
-}
-
-// VIP sender list for a user (issue #73). Stored lowercase on insert so this
-// is just a direct read — callers compare with the same normalisation.
-export async function listVipAddresses(userId: string): Promise<string[]> {
-  const { results } = await getDb()
-    .prepare("SELECT addr FROM vip_senders WHERE user_id = ? ORDER BY added_at DESC")
-    .bind(userId)
-    .all<{ addr: string }>();
-  return (results ?? []).map(r => r.addr);
-}
-
-// Threads where any message's last_from_addr is in the user's VIP list.
-// Cross-mailbox by design: VIPs are a per-user concept, not per-mailbox, so
-// this view spans every mailbox the user has access to. The thread's
-// `last_from_addr` is what the inbox row already shows — matching on that
-// keeps the listing consistent with what the user sees in other views.
-//
-// We currently match on the most recent inbound sender only (via
-// threads_index.last_from_addr). A thread where a VIP appeared earlier in the
-// chain but isn't the most recent sender won't surface here — acceptable
-// trade-off for keeping this an indexed equality lookup.
-export async function listVipThreads(
-  userId: string,
-  opts: { limit?: number } = {},
-): Promise<ThreadListItem[]> {
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-  const sql = `
-    SELECT
-      ti.thread_id AS id,
-      ti.subject_normalized,
-      ti.last_message_at,
-      ti.message_count,
-      ti.unread_count,
-      ti.starred,
-      ti.archived,
-      ti.muted,
-      ti.pinned,
-      ti.follow_up_enabled,
-      ti.follow_up_days,
-      ti.follow_up_minutes,
-      d.id   AS domain_id,
-      d.name AS domain_name,
-      mb.id  AS mailbox_id,
-      mb.local_part AS mailbox_local_part,
-      ti.last_subject   AS last_subject,
-      ti.last_from_addr AS last_from_addr,
-      ti.last_from_name AS last_from_name,
-      ti.last_snippet   AS last_snippet,
-      (
-        SELECT JSON_GROUP_ARRAY(
-                 JSON_OBJECT('id', l.id, 'name', l.name, 'color', l.color)
-               )
-          FROM (
-            SELECT l.id, l.name, l.color
-              FROM thread_labels tl
-              INNER JOIN labels l ON l.id = tl.label_id
-             WHERE tl.thread_id = ti.thread_id
-             ORDER BY l.name
-          ) AS l
-      ) AS labels_json
-    FROM threads_index ti
-    INNER JOIN mailboxes mb ON mb.id = ti.mailbox_id
-    INNER JOIN domains d   ON d.id = mb.domain_id
-    INNER JOIN user_mailbox_access uma ON uma.mailbox_id = ti.mailbox_id
-    INNER JOIN vip_senders v
-            ON v.user_id = uma.user_id
-           AND v.addr = LOWER(ti.last_from_addr)
-    WHERE uma.user_id = ?
-      AND ti.archived = 0
-    ORDER BY ti.last_message_at DESC
-    LIMIT ?
-  `;
-  const { results } = await getDb()
-    .prepare(sql)
-    .bind(userId, limit)
-    .all<ThreadListRow>();
-  return (results ?? []).map(parseThreadListRow);
 }
 
 // Threads the user has starred via the ★ button in the reader toolbar.
@@ -1124,82 +773,3 @@ export async function listDueFollowups(
   return out;
 }
 
-// ─── Category tabs (issue #68) ───────────────────────────────────────────
-//
-// Collect thread IDs that have at least one message in the requested
-// category. Fan-out across active mail DBs; merge into a deduped array.
-// Primary tab is special-cased because NULL category means "this row was
-// ingested before the categorizer landed" and we treat that as Primary.
-async function collectThreadIdsForCategory(
-  category: MessageCategory,
-): Promise<string[]> {
-  const dbs = await getActiveMailDbs();
-  const seen = new Set<string>();
-  // Per-DB cap so a multi-DB deploy doesn't pull a huge list when only the
-  // most-recent N matter. The control-DB filter respects ORDER BY anyway,
-  // so we just need enough recent IDs to cover the visible page.
-  const PER_DB_CAP = 1000;
-
-  for (const { db } of dbs) {
-    // GROUP BY + MAX(date) gives us one row per thread with a deterministic
-    // sort key for the LIMIT. The control-DB query that consumes these IDs
-    // will re-sort by threads_index.last_message_at, so we just need to be
-    // sure we keep the most-recent N when we cap.
-    let sql: string;
-    if (category === "primary") {
-      // Treat NULL category as Primary so old rows surface here without a
-      // backfill. The OR keeps the index-only path available for the
-      // explicit-primary subset; SQLite will OR-merge the two.
-      sql = `SELECT thread_id, MAX(date) AS last_date FROM messages
-              WHERE direction = 'inbound'
-                AND (category IS NULL OR category = 'primary')
-              GROUP BY thread_id
-              ORDER BY last_date DESC
-              LIMIT ${PER_DB_CAP}`;
-    } else {
-      sql = `SELECT thread_id, MAX(date) AS last_date FROM messages
-              WHERE direction = 'inbound'
-                AND category = ?
-              GROUP BY thread_id
-              ORDER BY last_date DESC
-              LIMIT ${PER_DB_CAP}`;
-    }
-    const stmt =
-      category === "primary"
-        ? db.prepare(sql)
-        : db.prepare(sql).bind(category);
-    const { results } = await stmt.all<{ thread_id: string; last_date: number }>();
-    for (const r of results ?? []) seen.add(r.thread_id);
-  }
-  return Array.from(seen);
-}
-
-// ─── Triage quadrants (issues #3 + #7) ───────────────────────────────────
-//
-// Collect thread IDs that have at least one inbound message matching the
-// requested (is_marketing, is_action_item) pair. Same fan-out shape as the
-// category collector — one query per active mail DB, dedup into a Set.
-// Old rows pre-#3 default to (0, 0) so they all surface under the Quiet
-// lane until the backfill runs.
-async function collectThreadIdsForTriage(
-  triage: TriageFilter,
-): Promise<string[]> {
-  const dbs = await getActiveMailDbs();
-  const seen = new Set<string>();
-  const PER_DB_CAP = 1000;
-  const sql = `SELECT thread_id, MAX(date) AS last_date FROM messages
-                WHERE direction = 'inbound'
-                  AND is_marketing = ?
-                  AND is_action_item = ?
-                GROUP BY thread_id
-                ORDER BY last_date DESC
-                LIMIT ${PER_DB_CAP}`;
-  for (const { db } of dbs) {
-    const { results } = await db
-      .prepare(sql)
-      .bind(triage.isMarketing, triage.isActionItem)
-      .all<{ thread_id: string; last_date: number }>();
-    for (const r of results ?? []) seen.add(r.thread_id);
-  }
-  return Array.from(seen);
-}

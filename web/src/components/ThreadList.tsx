@@ -2,17 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
-import {
-  DEFAULT_QUADRANT,
-  QUADRANT_LABELS,
-  parseQuadrant,
-  type TriageQuadrant,
-} from "@/lib/triage";
 import Avatar, { hashHue } from "./Avatar";
-import CategoryTabs from "./CategoryTabs";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
 import LabelChip from "./LabelChip";
@@ -48,38 +41,10 @@ const SCROLL_SAVE_DEBOUNCE_MS = 120;
 // "this thread is due" check.
 const DEFAULT_FOLLOWUP_MINUTES = 4 * 1440;
 
-// Quadrant tabs only make sense for the unified All view — per-mailbox
-// scopes already have a single intent. Returning false hides the toggle bar.
-function showsTriageBar(scope: string): boolean {
-  return scope === "all";
-}
-
-// Category tabs (Primary / Promotions / Updates / Social / Forums) appear
-// on per-mailbox inboxes. The unified "all" view uses the triage strip
-// (Primary action / Quiet / Bulk action / Newsletters / Show all) instead —
-// both rows together is visual noise and the two models overlap. Drafts /
-// VIPs / domain roll-ups have their own filter semantics so we keep them
-// off the strip.
-const SCOPES_WITHOUT_CATEGORIES: ReadonlySet<string> = new Set([
-  "all",
-  "drafts",
-  "vips",
-]);
-function showsCategoryTabs(scope: string): boolean {
-  if (SCOPES_WITHOUT_CATEGORIES.has(scope)) return false;
-  if (scope.startsWith("domain:")) return false;
-  return true;
-}
-
 export default function ThreadList({ threads: rawThreads, scope, activeThreadId, showDomain }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const quadrant = parseQuadrant(searchParams.get("view"));
-  // Tab toggling and bulk actions feel laggy when the router blocks on the
-  // RSC roundtrip. React's transition primitive marks those navigations as
-  // non-blocking so the rest of the UI stays interactive in the meantime.
-  const [, startTransition] = useTransition();
   // Optimistic-archive UX. We add a thread id to the shared dismissed set
   // the moment the user archives (or bulk-archives/deletes) so the row
   // disappears immediately instead of waiting on the server roundtrip and
@@ -156,8 +121,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRemoved(new Set());
   }, [scope, clearDismissed]);
-  const triageEnabled = showsTriageBar(scope);
-  const categoryTabsEnabled = showsCategoryTabs(scope);
 
   // Scroll memory — the <ul> is the scroller. We persist its scrollTop to
   // sessionStorage keyed by the current pathname+search so navigating into a
@@ -250,25 +213,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [labelMenuOpen]);
-
-  function navigateToQuadrant(next: TriageQuadrant) {
-    const params = new URLSearchParams(searchParams.toString());
-    if (next === DEFAULT_QUADRANT) params.delete("view");
-    else params.set("view", next);
-    const qs = params.toString();
-    const url = qs ? `/inbox/${scope}?${qs}` : `/inbox/${scope}`;
-    // Wrap in startTransition so the tab toggle stays responsive — React
-    // keeps the page interactive during the navigation rather than
-    // blocking the click. router.refresh() forces the layout's server
-    // fetch to re-read the ?view= param (App Router otherwise serves the
-    // cached RSC payload for the same route when only search params change,
-    // leaving the quadrant filter visually inert — other handlers in this
-    // file already pair push + refresh for the same reason).
-    startTransition(() => {
-      router.push(url);
-      router.refresh();
-    });
-  }
 
   function toggleOne(id: string, on: boolean) {
     setSelected(prev => {
@@ -435,11 +379,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {categoryTabsEnabled && <CategoryTabs />}
-      {triageEnabled && (
-        <TriageBar current={quadrant} onChange={navigateToQuadrant} />
-      )}
-
       {selected.size > 0 && (
         <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-3 py-2 text-sm">
           <span className="text-neutral-600 dark:text-neutral-400">
@@ -536,16 +475,9 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
 
       {renderThreads.length === 0 ? (
         <EmptyState
-          // The unified inbox reaching empty is the triage payoff, so it gets
-          // the celebratory inbox_zero treatment. Per-mailbox / VIP empties are
-          // ordinary states and keep the quiet neutral styling.
+          // The unified inbox reaching empty gets the celebratory inbox_zero
+          // treatment; per-mailbox empties keep the quiet neutral styling.
           variant={scope === "all" ? "inbox_zero" : "inbox"}
-          title={scope === "vips" ? "No VIP mail yet" : undefined}
-          body={
-            scope === "vips"
-              ? "Mark a sender as VIP from any message menu to see their mail here."
-              : undefined
-          }
         />
       ) : (
         <ul
@@ -611,64 +543,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
           onDismiss={() => setSwipeUndo(null)}
         />
       )}
-    </div>
-  );
-}
-
-function TriageBar({
-  current,
-  onChange,
-}: {
-  current: TriageQuadrant;
-  onChange: (q: TriageQuadrant) => void;
-}) {
-  // Split-inbox strip: one tab per triage quadrant, ordered by how often you
-  // act on it. "Primary action" (humans who need a reply) leads; "Quiet"
-  // (humans, no action — the FYI lane); "Newsletters" (marketing, no action);
-  // "Bulk action" (marketing that still wants something — receipts/verifies);
-  // and "Show all" as the escape hatch. Mirrors Superhuman's Split Inbox:
-  // several small, intent-scoped inboxes instead of one firehose.
-  const items: TriageQuadrant[] = [
-    "action_needed",
-    "quiet_humans",
-    "marketing_quiet",
-    "marketing_action",
-    "all",
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Triage view"
-      className="flex items-center gap-1 px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto"
-    >
-      {items.map(q => {
-        const active = q === current;
-        return (
-          <button
-            key={q}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(q)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs ${
-              active
-                ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-                : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-            }`}
-          >
-            {QUADRANT_LABELS[q]}
-          </button>
-        );
-      })}
-      {/* Mobile-only launcher for the swipe-through Triage deck. Desktop users
-          have j/k + keyboard actions; the card deck is the touch equivalent. */}
-      <button
-        type="button"
-        onClick={() => document.dispatchEvent(new CustomEvent("orange:open-triage"))}
-        className="sm:hidden ml-auto shrink-0 rounded-full bg-[var(--color-brand)] px-3 py-1 text-xs font-medium text-white"
-      >
-        Triage
-      </button>
     </div>
   );
 }

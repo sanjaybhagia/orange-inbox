@@ -4,13 +4,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { DomainRow, MailboxRow } from "@/lib/queries";
 import type { SavedSearchRow } from "@/lib/saved-searches";
-import type { InboxLayoutRow } from "@/lib/inbox-layouts";
 import Avatar from "./Avatar";
 import ComposeButton from "./ComposeButton";
 
 const COLLAPSED_COOKIE = "sidebar-collapsed";
 const SMART_MAILBOXES_COOKIE = "smart-mailboxes-open";
-const LAYOUTS_OPEN_COOKIE = "inbox-layouts-open";
 const DOMAIN_EXPANDED_PREFIX = "sidebar-domain-expanded:";
 
 // Read the persisted collapse state from the cookie on the client.
@@ -142,9 +140,7 @@ interface Props {
   initialCollapsed?: boolean;
   isAdmin: boolean;
   savedSearches?: SavedSearchRow[];
-  inboxLayouts?: InboxLayoutRow[];
   initialSmartOpen?: boolean;
-  initialLayoutsOpen?: boolean;
   // "Assigned to me" badge (#27). Optional so existing call sites stay
   // compatible; defaults to 0 = no badge rendered.
   assignedCount?: number;
@@ -164,9 +160,7 @@ export default function Sidebar({
   initialCollapsed = false,
   isAdmin,
   savedSearches = [],
-  inboxLayouts = [],
   initialSmartOpen = true,
-  initialLayoutsOpen = true,
   assignedCount = 0,
   sectionBody,
 }: Props) {
@@ -174,11 +168,6 @@ export default function Sidebar({
     () => readCollapsedCookie() ?? initialCollapsed,
   );
   const [smartOpen, setSmartOpen] = useState(initialSmartOpen);
-  // Layouts section open/closed pref. Same cookie-driven SSR hydration as
-  // the Smart Mailboxes section above; default open so empty-state
-  // discoverability isn't hidden behind a chevron click for new users.
-  const [layoutsOpen, setLayoutsOpen] = useState(initialLayoutsOpen);
-
   // Locally-mirrored mailbox order so drag-to-reorder (issue #52) can
   // optimistically update the sidebar before the PATCH lands. Server is
   // the source of truth, but we don't want to wait a round-trip for the
@@ -201,12 +190,6 @@ export default function Sidebar({
     const next = !smartOpen;
     setSmartOpen(next);
     document.cookie = `${SMART_MAILBOXES_COOKIE}=${next ? "1" : "0"};path=/;max-age=31536000;samesite=lax`;
-  }
-
-  function toggleLayouts() {
-    const next = !layoutsOpen;
-    setLayoutsOpen(next);
-    document.cookie = `${LAYOUTS_OPEN_COOKIE}=${next ? "1" : "0"};path=/;max-age=31536000;samesite=lax`;
   }
 
   function toggle() {
@@ -359,9 +342,6 @@ export default function Sidebar({
             domainEntries={domainEntries}
             moveDomain={moveDomain}
             moveMailboxWithinDomain={moveMailboxWithinDomain}
-            layoutsOpen={layoutsOpen}
-            toggleLayouts={toggleLayouts}
-            inboxLayouts={inboxLayouts}
             smartOpen={smartOpen}
             toggleSmart={toggleSmart}
             savedSearches={savedSearches}
@@ -499,9 +479,6 @@ interface MailNavBodyProps {
   domainEntries: { domain: DomainRow; list: MailboxRow[] }[];
   moveDomain: (fromDomainId: string, toDomainId: string) => void;
   moveMailboxWithinDomain: (fromId: string, toId: string) => void;
-  layoutsOpen: boolean;
-  toggleLayouts: () => void;
-  inboxLayouts: InboxLayoutRow[];
   smartOpen: boolean;
   toggleSmart: () => void;
   savedSearches: SavedSearchRow[];
@@ -515,9 +492,6 @@ function MailNavBody({
   domainEntries,
   moveDomain,
   moveMailboxWithinDomain,
-  layoutsOpen,
-  toggleLayouts,
-  inboxLayouts,
   smartOpen,
   toggleSmart,
   savedSearches,
@@ -532,13 +506,6 @@ function MailNavBody({
         collapsed={collapsed}
         unreadCount={totalUnread}
       />
-        <SpecialLink
-          href="/inbox/vips"
-          label="VIPs"
-          active={scope === "vips"}
-          icon={<VipIcon />}
-          collapsed={collapsed}
-        />
         <SpecialLink
           href="/inbox/starred"
           label="Starred"
@@ -573,13 +540,6 @@ function MailNavBody({
           label="Templates"
           active={scope === "templates"}
           icon={<TemplatesIcon />}
-          collapsed={collapsed}
-        />
-        <SpecialLink
-          href="/inbox/subscriptions"
-          label="Subscriptions"
-          active={scope === "subscriptions"}
-          icon={<SubscriptionsIcon />}
           collapsed={collapsed}
         />
         <SpecialLink
@@ -628,14 +588,6 @@ function MailNavBody({
             onMoveMailbox={moveMailboxWithinDomain}
           />
         ))}
-
-        <Layouts
-          collapsed={collapsed}
-          open={layoutsOpen}
-          onToggle={toggleLayouts}
-          inboxLayouts={inboxLayouts}
-          scope={scope}
-        />
 
         <SmartMailboxes
           collapsed={collapsed}
@@ -1087,120 +1039,6 @@ function DomainAvatar({ domain, active = false }: { domain: DomainRow; active?: 
   return <Avatar seed={domain.name} label={initials} size="sm" ringed={active} />;
 }
 
-// Smart Mailboxes — saved-search shortcuts. Collapsible header (state cookied
-// so the open/closed pref survives reloads) with each entry linking back to
-// /search?q=<encoded>. Hidden from the collapsed-rail layout because there's
-// nothing meaningful to render in a 14px column for free-form names; users
-// who rely on saved searches will keep the sidebar expanded.
-// Multi-pane Inbox Layouts — like Smart Mailboxes but each entry routes to
-// /inbox/layout:<id>, where MultiInboxLayout fans out the saved panes
-// side-by-side. Empty state nudges the user to Settings to assemble one.
-// Hidden in the collapsed rail for the same reason saved searches are: the
-// names are free-form and don't fit a 14px column.
-function Layouts({
-  collapsed,
-  open,
-  onToggle,
-  inboxLayouts,
-  scope,
-}: {
-  collapsed: boolean;
-  open: boolean;
-  onToggle: () => void;
-  inboxLayouts: InboxLayoutRow[];
-  scope: string;
-}) {
-  if (collapsed) return null;
-
-  return (
-    <div className="mt-4">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex w-full items-center gap-1 px-3 pb-1 text-xs uppercase tracking-wider text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
-      >
-        <ChevronTwistyIcon open={open} />
-        <span className="truncate">Layouts</span>
-      </button>
-      {open && (
-        <>
-          {inboxLayouts.length === 0 ? (
-            <Link
-              href="/inbox/settings"
-              className="block px-3 py-1 text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
-            >
-              Create a layout in Settings →
-            </Link>
-          ) : (
-            <>
-              {inboxLayouts.map(l => (
-                <LayoutLink
-                  key={l.id}
-                  layout={l}
-                  active={scope === `layout:${l.id}`}
-                />
-              ))}
-              <Link
-                href="/inbox/settings"
-                className="block px-3 py-1 text-[11px] text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
-              >
-                + Create layout
-              </Link>
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function LayoutLink({ layout, active }: { layout: InboxLayoutRow; active: boolean }) {
-  return (
-    <Link
-      href={`/inbox/layout:${layout.id}`}
-      title={
-        layout.is_default
-          ? `${layout.name} (default)`
-          : layout.name
-      }
-      className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
-        active
-          ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-      }`}
-    >
-      <LayoutIcon />
-      <span className="truncate flex-1">{layout.name}</span>
-      {layout.is_default && (
-        <span
-          aria-hidden
-          title="Default layout"
-          className="shrink-0 text-[9px] uppercase tracking-wider text-neutral-500"
-        >
-          ★
-        </span>
-      )}
-    </Link>
-  );
-}
-
-function LayoutIcon() {
-  // Two-column rectangle, signalling "split view".
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      aria-hidden
-      className="text-neutral-500"
-    >
-      <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h3A1.5 1.5 0 0 1 8 3.5v9A1.5 1.5 0 0 1 6.5 14h-3A1.5 1.5 0 0 1 2 12.5v-9Zm7 0A1.5 1.5 0 0 1 10.5 2h2A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-2A1.5 1.5 0 0 1 9 12.5v-9Z" />
-    </svg>
-  );
-}
-
 function SmartMailboxes({
   collapsed,
   open,
@@ -1375,15 +1213,6 @@ function TemplatesIcon() {
   );
 }
 
-function SubscriptionsIcon() {
-  // Mailing-list / "tag" icon — distinguishes from inbox/drafts/templates.
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M2.5 1.5A1.5 1.5 0 0 0 1 3v5.586a1.5 1.5 0 0 0 .44 1.06l4.914 4.915a1.5 1.5 0 0 0 2.121 0l5.586-5.586a1.5 1.5 0 0 0 0-2.121L9.146 1.94A1.5 1.5 0 0 0 8.086 1.5H2.5Zm2 4.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" />
-    </svg>
-  );
-}
-
 function AliasesIcon() {
   // Two overlapping name tags — visually distinct from Subscriptions / Vips
   // / Mailbox so the row is recognisable at a glance.
@@ -1395,15 +1224,7 @@ function AliasesIcon() {
   );
 }
 
-function VipIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 1.25 9.86 5l4.14.6-3 2.93.71 4.13L8 10.71l-3.71 1.95.71-4.13-3-2.93L6.14 5 8 1.25Z" />
-    </svg>
-  );
-}
-
-// Starred glyph — same 5-point geometry as VipIcon but rendered as an
+// Starred glyph — 5-point star rendered as an
 // outline so the two adjacent rows in the sidebar are distinguishable
 // at a glance.
 function StarredIcon() {
@@ -1496,8 +1317,8 @@ function MailNavIcon() {
 }
 
 // Treat "everything mail-related" as the active state for the Mail bottom-row
-// icon: All inboxes, per-mailbox views, drafts/templates/scheduled/vips/
-// subscriptions/aliases, the unified domain views, and saved layouts. The
+// icon: All inboxes, per-mailbox views, drafts/templates/scheduled/
+// aliases and the unified domain views. The
 // only scopes that *aren't* mail are the dedicated section pages.
 function isMailScope(scope: string): boolean {
   if (

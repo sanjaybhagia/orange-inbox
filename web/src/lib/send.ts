@@ -1,4 +1,3 @@
-import { headers } from "next/headers";
 import { logAudit } from "./audit";
 import { getDb, getEnv } from "./db";
 import { htmlToText, looksLikeHtml } from "./html-text";
@@ -23,19 +22,6 @@ import { createShareLink, DEFAULT_SHARE_TTL_SECONDS } from "./share-links";
 // of that). Single constant so it's trivial to tune later.
 const MAIL_DROP_THRESHOLD_BYTES = 10 * 1024 * 1024;
 
-// #66 Confidential mode — server-side ceiling on how far in the future a
-// confidential message may be set to expire. `expires_at` is client-supplied,
-// so without a cap a caller could mint an effectively-permanent off-server
-// store. 30 days matches the longest option the composer offers (1/7/30d).
-const CONFIDENTIAL_MAX_TTL_SECONDS = 30 * 24 * 60 * 60;
-
-// #66 Confidential passcode alphabet. Uppercase letters + digits with the
-// visually ambiguous glyphs removed (no O/0, I/1/L) so a recipient reading
-// the code off a phone screen or sticky note can't fat-finger it. 31 symbols.
-const CONFIDENTIAL_PASSCODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-// 8 chars from a 31-symbol alphabet ≈ log2(31^8) ≈ 39.6 bits of entropy —
-// ~4.3 billion combinations, vs. 10,000 for the old 4-digit PIN.
-const CONFIDENTIAL_PASSCODE_LENGTH = 8;
 
 // Cloudflare's send_email binding has a structured-builder overload, so we
 // don't need the `cloudflare:email` runtime module or mimetext at all — the
@@ -62,23 +48,6 @@ export interface SendInput {
   // /signature override the parent mailbox's for the From line. The alias
   // must belong to the same mailbox as fromMailboxId; we re-verify here.
   sendAsAliasId?: string;
-  // #66 Confidential mode. When set, the recipient receives a synthesized
-  // placeholder body ("{sender} sent you a confidential message — view at
-  // <url>") rather than `body` itself; the real body lives in the
-  // confidential_messages row keyed by the generated token, viewable only
-  // via the public /p/c/<token> URL. expiresAt is unix seconds (capped at
-  // CONFIDENTIAL_MAX_TTL_SECONDS in the future); passcode is an optional
-  // high-entropy alphanumeric string the recipient must enter on the view
-  // page. When omitted, the helper here can mint one.
-  confidential?: {
-    expiresAt: number;
-    passcode?: string | null;
-  };
-  // #69 Opt-in read receipts. When true, mint a tracking_token, store it on
-  // the message row, and inject a 1x1 transparent PNG <img> into the HTML
-  // body that hits /p/api/track/<token>.png when the recipient opens. Has no
-  // effect on the plain-text alternative (no inline image to attach to).
-  trackOpens?: boolean;
 }
 
 export interface SendResult {
@@ -226,65 +195,11 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
   // synthesise an HTML block + plain-text block listing the download links
   // and append it to both renderings. Using the request host so the link
   // matches whatever vanity/host domain the user has configured.
-  //
-  // #66 Confidential mode: we swap input.body for a synthesised placeholder
-  // *before* the multipart/alternative rendering — the actual content is
-  // persisted in confidential_messages and never handed to env.EMAIL.send().
-  // #69 Read-tracking pixel is injected into the HTML after the rest of the
-  // assembly (text body deliberately stays clean — a stripped-out URL in
-  // plain text gives the trick away and serves no purpose).
-  let bodyForSending = input.body;
-  let confidentialToken: string | null = null;
-  let confidentialRecord: {
-    token: string;
-    bodyText: string;
-    bodyHtml: string | null;
-    expiresAt: number;
-    passcode: string | null;
-  } | null = null;
-  if (input.confidential) {
-    const cToken = generateOpaqueToken();
-    const cExpires = Math.floor(input.confidential.expiresAt);
-    if (!Number.isFinite(cExpires) || cExpires <= now) {
-      throw new SendError("invalid", "Confidential expiry must be in the future.");
-    }
-    if (cExpires > now + CONFIDENTIAL_MAX_TTL_SECONDS) {
-      throw new SendError(
-        "invalid",
-        "Confidential expiry can be at most 30 days in the future.",
-      );
-    }
-    const cPasscode = normaliseConfidentialPasscode(input.confidential.passcode);
-    if (cPasscode === "invalid") {
-      throw new SendError(
-        "invalid",
-        `Passcode must be ${CONFIDENTIAL_PASSCODE_LENGTH} characters (letters and digits).`,
-      );
-    }
-    const wasHtml = looksLikeHtml(input.body);
-    confidentialRecord = {
-      token: cToken,
-      bodyText: wasHtml ? htmlToText(input.body) : input.body,
-      bodyHtml: wasHtml ? input.body : null,
-      expiresAt: cExpires,
-      passcode: cPasscode,
-    };
-    confidentialToken = cToken;
-    bodyForSending = buildConfidentialPlaceholderHtml(
-      fromName || fromAddr,
-      await resolveHost(),
-      cToken,
-      cExpires,
-      cPasscode != null,
-    );
-  }
-
+  const bodyForSending = input.body;
   const isHtml = looksLikeHtml(bodyForSending);
   let bodySource = bodyForSending;
-  if (droppedLinks.length > 0 && !input.confidential) {
-    // Mail Drop blocks land in the wire body. We skip this entirely in
-    // confidential mode — attachments would defeat the point (the recipient
-    // would see the placeholder + a real download link side by side).
+  if (droppedLinks.length > 0) {
+    // Mail Drop blocks land in the wire body.
     if (isHtml) {
       bodySource = `${bodyForSending}${renderDroppedLinksHtml(droppedLinks)}`;
     } else {
@@ -292,28 +207,7 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
     }
   }
   const textBody = isHtml ? htmlToText(bodySource) : bodySource;
-  let html = isHtml ? wrapHtmlFragment(bodySource) : buildHtmlFromText(bodySource);
-
-  // #69 — inject a 1x1 read-tracking pixel into the HTML body just before
-  // </body>. The plain-text alternative is left alone (no way to embed an
-  // invisible URL there that wouldn't tip the recipient off, and mail clients
-  // that prefer text/plain don't fire the open anyway — which is the right
-  // outcome for a strictly opt-in feature).
-  let trackingToken: string | null = null;
-  if (input.trackOpens && !input.confidential) {
-    trackingToken = generateOpaqueToken();
-    const host = await resolveHost();
-    const pixelUrl = `https://${host}/p/api/track/${trackingToken}.png`;
-    const pixelTag = `<img src="${pixelUrl}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;outline:none;" />`;
-    // wrapHtmlFragment / buildHtmlFromText both close with </body></html>;
-    // insert the pixel immediately before </body> so it sits inside the
-    // document tree (some clients strip floating <img> tags after </body>).
-    if (html.includes("</body>")) {
-      html = html.replace("</body>", `${pixelTag}</body>`);
-    } else {
-      html = `${html}${pixelTag}`;
-    }
-  }
+  const html = isHtml ? wrapHtmlFragment(bodySource) : buildHtmlFromText(bodySource);
 
   const sendBuilder = {
     from: fromName ? { name: fromName, email: fromAddr } : fromAddr,
@@ -381,19 +275,14 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
     );
   }
 
-  // tracking_token is NULL when "Track opens" was off at send time. The mail
-  // DB column comes from the 0033 bootstrap addition; existing overflow DBs
-  // that haven't run the migration yet will reject the column — that's the
-  // operator's signal to apply 0033 before flipping the feature on.
   mailStmts.push(
     mailDb
       .prepare(
         `INSERT INTO messages
          (id, thread_id, mailbox_id, message_id_header, in_reply_to, references_chain,
           direction, from_addr, from_name, to_json, cc_json, bcc_json,
-          subject, date, snippet, raw_r2_key, text_body, read, starred, sent_by_user_id,
-          tracking_token)
-         VALUES (?, ?, ?, ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+          subject, date, snippet, raw_r2_key, text_body, read, starred, sent_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`,
       )
       .bind(
         messageId,
@@ -415,7 +304,6 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
         rawKey,
         textBody,
         userId,
-        trackingToken,
       ),
   );
 
@@ -467,34 +355,6 @@ export async function sendMessage(userId: string, input: SendInput): Promise<Sen
         .bind(input.draftId, userId),
     );
   }
-
-  // #66 — persist the confidential payload last so a failure here surfaces
-  // before we delete the draft and clean up uploads. The recipient at this
-  // point already has the placeholder email in their inbox; if the row
-  // insert fails the /p/c/<token> URL will 404 and the sender will see it as
-  // a failed send (the SendError is raised after the batch). Keeping the
-  // row in the same batch as the draft delete means the two ops succeed or
-  // fail atomically.
-  if (confidentialRecord) {
-    controlStmts.push(
-      controlDb
-        .prepare(
-          `INSERT INTO confidential_messages
-           (id, source_message_id, body_text, body_html, expires_at, view_passcode, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          confidentialRecord.token,
-          messageId,
-          confidentialRecord.bodyText,
-          confidentialRecord.bodyHtml,
-          confidentialRecord.expiresAt,
-          confidentialRecord.passcode,
-          userId,
-        ),
-    );
-  }
-  void confidentialToken;
 
   // Clean up the temp_uploads rows now that the message is on the wire.
   // The R2 blobs themselves are left for a future sweeper — they're harmless
@@ -660,28 +520,6 @@ interface DroppedAttachmentLink {
   size: number;
 }
 
-// Resolve the host the request came in on so the share-link URL matches the
-// hostname the user actually uses (vanity domain vs *.workers.dev). We use
-// `Host` (set by Cloudflare on every request) as the source of truth — both
-// sendMessage call sites (the public /api/messages route and the internal
-// dispatch-scheduled route) live inside an HTTP handler so headers() works.
-// On the off chance it doesn't (no incoming request, or proxied without a
-// host), fall back to the literal string "localhost" — sends still go out,
-// the link is just less polished.
-async function resolveHost(): Promise<string> {
-  try {
-    const h = await headers();
-    const host =
-      h.get("x-forwarded-host") ??
-      h.get("host") ??
-      null;
-    if (host && host.length > 0) return host;
-  } catch {
-    // Outside a request scope — fall through.
-  }
-  return "localhost";
-}
-
 function formatBytesShort(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
@@ -751,89 +589,6 @@ function serializeError(e: unknown): Record<string, unknown> {
   }
   if (e.cause !== undefined) out.cause = serializeError(e.cause);
   return out;
-}
-
-// Cryptographically-random URL-safe token. Used for confidential view URLs
-// and read-tracking pixels. 22 base64url chars ≈ 132 bits of entropy — plenty
-// for the "the token IS the auth" use case, and short enough to keep the
-// emitted URL on a single line in the recipient's preview pane.
-function generateOpaqueToken(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-// Generate a confidential-message passcode with a CSPRNG. Draws
-// CONFIDENTIAL_PASSCODE_LENGTH characters uniformly from
-// CONFIDENTIAL_PASSCODE_ALPHABET (uppercase, unambiguous). We over-sample
-// random bytes and reject any byte >= the largest multiple of the alphabet
-// size so every symbol is equally likely (no modulo bias).
-export function generateConfidentialPasscode(): string {
-  const alphabet = CONFIDENTIAL_PASSCODE_ALPHABET;
-  const n = alphabet.length;
-  const limit = 256 - (256 % n); // largest multiple of n that fits in a byte
-  let out = "";
-  while (out.length < CONFIDENTIAL_PASSCODE_LENGTH) {
-    const buf = new Uint8Array(CONFIDENTIAL_PASSCODE_LENGTH);
-    crypto.getRandomValues(buf);
-    for (const b of buf) {
-      if (b >= limit) continue; // reject to avoid modulo bias
-      out += alphabet[b % n];
-      if (out.length === CONFIDENTIAL_PASSCODE_LENGTH) break;
-    }
-  }
-  return out;
-}
-
-// Returns the validated, canonicalised (uppercased) passcode string, null
-// when the caller didn't pass one, or the literal string "invalid" so the
-// caller can distinguish "not set" from "set but malformed". Trims so a
-// trailing newline from a copy-paste doesn't reject the input, and uppercases
-// so lowercase entry is accepted while storage stays canonical. The accepted
-// shape is CONFIDENTIAL_PASSCODE_LENGTH characters drawn from the unambiguous
-// alphabet (A–Z minus I/O/L, 2–9).
-function normaliseConfidentialPasscode(
-  raw: string | null | undefined,
-): string | null | "invalid" {
-  if (raw == null) return null;
-  const trimmed = String(raw).trim().toUpperCase();
-  if (trimmed === "") return null;
-  const re = new RegExp(
-    `^[${CONFIDENTIAL_PASSCODE_ALPHABET}]{${CONFIDENTIAL_PASSCODE_LENGTH}}$`,
-  );
-  if (!re.test(trimmed)) return "invalid";
-  return trimmed;
-}
-
-// HTML body shown to the recipient when confidential mode is on. The visible
-// content is intentionally short and contains the view URL + a human-readable
-// expiry; the real message lives behind the /p/c/<token> route.
-function buildConfidentialPlaceholderHtml(
-  senderLabel: string,
-  host: string,
-  token: string,
-  expiresAt: number,
-  hasPasscode: boolean,
-): string {
-  const url = `https://${host}/p/c/${token}`;
-  const expires = new Date(expiresAt * 1000).toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const passLine = hasPasscode
-    ? `<p style="margin:0 0 8px 0;color:#374151;font-size:13px;">The sender will share a passcode out-of-band — you'll be prompted for it.</p>`
-    : "";
-  return `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#111;line-height:1.5;max-width:520px;">
-  <p style="margin:0 0 12px 0;"><strong>${escapeHtml(senderLabel)}</strong> sent you a confidential message.</p>
-  <p style="margin:0 0 16px 0;"><a href="${escapeHtml(url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:8px 14px;border-radius:6px;font-weight:500;">View the message</a></p>
-  ${passLine}
-  <p style="margin:0;color:#6b7280;font-size:12px;">Link expires ${escapeHtml(expires)}. The message content is not delivered to your mail server — clicking the link is the only way to read it.</p>
-</div>`;
 }
 
 export type { Identity };

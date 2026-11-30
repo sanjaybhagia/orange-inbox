@@ -1,8 +1,6 @@
 import PostalMime, { type Address, type Attachment, type Header } from "postal-mime";
 import { isExecutable } from "./attachment-safety";
 import { extractAuthservId, parseAuthenticationResults } from "./auth-results";
-import { findHeader, parseListUnsubscribe } from "./list-unsubscribe";
-import { classify } from "./triage";
 import type { AddressInfo, ParsedAttachment, ParsedMessage } from "./types";
 
 export async function parseEmail(
@@ -57,21 +55,10 @@ export async function parseEmail(
       precedence = h.value.trim().toLowerCase();
     } else if (h.key.startsWith("list-")) {
       hasListHeaders = true;
-      // List-Id specifically signals a mailing list / forum (RFC 2919). We
-      // track it separately because the auto-categorizer needs to distinguish
-      // forum-style mail (List-Id present) from generic List-* traffic
-      // (List-Unsubscribe alone, common on marketing blasts).
+      // List-Id specifically signals a mailing list / forum (RFC 2919).
       if (h.key === "list-id") hasListId = true;
     }
   }
-
-  // RFC 2369 List-Unsubscribe + RFC 8058 one-click. Both headers travel as
-  // raw values on the parsed.headers array — postal-mime doesn't promote
-  // them to first-class fields the way it does From/To/Subject.
-  const unsub = parseListUnsubscribe(
-    findHeader(parsed.headers, "list-unsubscribe"),
-    findHeader(parsed.headers, "list-unsubscribe-post"),
-  );
 
   const out: ParsedMessage = {
     messageId: parsed.messageId ?? `<${crypto.randomUUID()}@orange-inbox.local>`,
@@ -93,18 +80,7 @@ export async function parseEmail(
     hasListId,
     authResults,
     replyToAddr,
-    listUnsubUrl: unsub.url,
-    listUnsubMailto: unsub.mailto,
-    listUnsubOneClick: unsub.oneClick,
-    // Placeholder flags — recomputed via classify() once the headers-only
-    // ParsedMessage is assembled. store.ts may re-classify with per-user
-    // context (VIP / contacts / mailbox-ownership) before persisting.
-    isMarketing: false,
-    isActionItem: false,
   };
-  const triage = classify(out);
-  out.isMarketing = triage.isMarketing;
-  out.isActionItem = triage.isActionItem;
   return out;
 }
 

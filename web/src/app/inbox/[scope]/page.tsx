@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { listContactsForUser } from "@/lib/contacts";
 import { listTemplatesForUser } from "@/lib/templates";
@@ -7,23 +6,14 @@ import { listAliases, listObservedAliases } from "@/lib/aliases";
 import {
   listAllDomains,
   listDomainsForUser,
-  listSubscriptionsForUser,
-  listVipAddresses,
 } from "@/lib/queries";
 import { listLabelsForUser } from "@/lib/labels";
-import { getInboxLayout, listInboxLayouts } from "@/lib/inbox-layouts";
-import { listSavedSearches } from "@/lib/saved-searches";
 import AliasesManager from "@/components/AliasesManager";
 import ContactsManager from "@/components/ContactsManager";
 import TemplatesManager from "@/components/TemplatesManager";
 import SettingsManager from "@/components/SettingsManager";
 import HelpManager from "@/components/HelpManager";
 import ScheduledManager from "@/components/ScheduledManager";
-import StorageManager from "@/components/StorageManager";
-import SubscriptionsList from "@/components/SubscriptionsList";
-import VipsManager from "@/components/VipsManager";
-import MultiInboxLayout from "@/components/MultiInboxLayout";
-import KanbanBoard from "@/components/KanbanBoard";
 
 export default async function InboxIndex({
   params,
@@ -36,20 +26,10 @@ export default async function InboxIndex({
 
   if (scope === "contacts") return <ContactsRoute searchParams={await searchParams} />;
   if (scope === "templates") return <TemplatesRoute />;
-  if (scope === "subscriptions") return <SubscriptionsRoute />;
   if (scope === "settings") return <SettingsRoute />;
   if (scope === "help") return <HelpManager />;
   if (scope === "scheduled") return <ScheduledManager />;
-  if (scope === "storage") return <StorageRoute />;
-  if (scope === "vips") return <VipsRoute />;
   if (scope === "aliases") return <AliasesRoute />;
-  if (scope.startsWith("layout:")) return <LayoutRoute scope={scope} />;
-
-  // Board view (`?view=board`). Reached only for non-special scopes; for a
-  // real mailbox id KanbanBoard renders the board, and for anything else
-  // loadBoard returns null and the board shows its own "unavailable" notice.
-  const { view } = await searchParams;
-  if (view === "board") return <KanbanBoard mailboxId={scope} />;
 
   const message =
     scope === "drafts" ? "Select a draft to edit it." : "Select a thread to read it.";
@@ -58,30 +38,6 @@ export default async function InboxIndex({
       {message}
     </div>
   );
-}
-
-async function LayoutRoute({ scope }: { scope: string }) {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  const id = scope.slice("layout:".length);
-  const layout = await getInboxLayout(id, user.id);
-  if (!layout) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-center px-6">
-        <div className="max-w-md">
-          <h1 className="text-base font-semibold mb-2">Layout not found</h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            This layout was deleted or never existed. Try the{" "}
-            <Link href="/inbox/all" className="text-[var(--color-brand)] underline">
-              All inboxes view
-            </Link>
-            .
-          </p>
-        </div>
-      </div>
-    );
-  }
-  return <MultiInboxLayout layout={layout} userId={user.id} />;
 }
 
 async function ContactsRoute({ searchParams }: { searchParams: { mailbox?: string } }) {
@@ -98,13 +54,6 @@ async function ContactsRoute({ searchParams }: { searchParams: { mailbox?: strin
   // surface them as separate scope choices here (they'd collide on mailbox_id).
   const mailboxIdentities = identities.filter(i => i.kind === "mailbox");
   return <ContactsManager contacts={contacts} identities={mailboxIdentities} filter={filter} />;
-}
-
-async function VipsRoute() {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  const vips = await listVipAddresses(user.id);
-  return <VipsManager initialVips={vips} />;
 }
 
 async function AliasesRoute() {
@@ -133,26 +82,17 @@ async function TemplatesRoute() {
   return <TemplatesManager templates={templates} identities={mailboxIdentities} />;
 }
 
-async function SubscriptionsRoute() {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  const subscriptions = await listSubscriptionsForUser(user.id);
-  return <SubscriptionsList subscriptions={subscriptions} />;
-}
-
 async function SettingsRoute() {
   const user = await getCurrentUser();
   if (!user) return null;
   // Admins manage every domain and every mailbox; non-admins see only what
   // they have membership in (and the management UI below is hidden anyway).
-  const [domains, labels, manageableIdentities, myIdentities, layouts, savedSearches] =
+  const [domains, labels, manageableIdentities, myIdentities] =
     await Promise.all([
       user.is_admin ? listAllDomains() : listDomainsForUser(user.id),
       listLabelsForUser(user.id),
       user.is_admin ? listAllIdentities() : listIdentities(user.id),
       listIdentities(user.id),
-      listInboxLayouts(user.id),
-      listSavedSearches(user.id),
     ]);
   // Signatures are personal-config: any user can edit signatures on mailboxes
   // *they own*, regardless of admin status. Aliases are filtered out here
@@ -170,30 +110,6 @@ async function SettingsRoute() {
       memberIdentities={myIdentities}
       isAdmin={user.is_admin}
       initialUndoSendSeconds={user.undo_send_seconds}
-      initialInboxLayouts={layouts}
-      savedSearches={savedSearches}
     />
   );
-}
-
-async function StorageRoute() {
-  // Admin-only — non-admins get a friendly message rather than a 403, since
-  // the link is hidden from them in the sidebar but the URL is still
-  // reachable.
-  const user = await getCurrentUser();
-  if (!user) return null;
-  if (!user.is_admin) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-center px-6">
-        <div className="max-w-md">
-          <h1 className="text-base font-semibold mb-2">Admin only</h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Storage Explorer is only available to admins. If you need it, ask
-            an existing admin to add you in Settings.
-          </p>
-        </div>
-      </div>
-    );
-  }
-  return <StorageManager />;
 }

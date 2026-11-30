@@ -2,7 +2,6 @@ import { cookies, headers } from "next/headers";
 import { getCurrentUser } from "@/lib/auth";
 import {
   countAssignedToUser,
-  countRecentAutoArchived,
   listAssignedToUser,
   listDomainsForUser,
   listDueFollowups,
@@ -10,8 +9,6 @@ import {
   listSpamReportedThreads,
   listStarredThreads,
   listThreads,
-  listVipThreads,
-  type MessageCategory,
 } from "@/lib/queries";
 import { listAssignedToUserResolved } from "@/lib/assignments";
 import AssignmentStatusTabs, {
@@ -19,21 +16,11 @@ import AssignmentStatusTabs, {
   type AssignmentStatus,
 } from "@/components/AssignmentStatusTabs";
 import ResolvedAssignmentsList from "@/components/ResolvedAssignmentsList";
-import {
-  DEFAULT_QUADRANT,
-  parseQuadrant,
-  type TriageQuadrant,
-  listThreadsForTriage,
-} from "@/lib/triage";
 import { listIdentities } from "@/lib/identities";
 import { listDraftsForUser } from "@/lib/drafts";
 import { listSavedSearches } from "@/lib/saved-searches";
-import { listInboxLayouts } from "@/lib/inbox-layouts";
-import { getUserPreferences } from "@/lib/preferences";
 import Sidebar from "@/components/Sidebar";
 import ThreadList from "@/components/ThreadList";
-import AutoArchiveDigest from "@/components/AutoArchiveDigest";
-import TriageDeck from "@/components/TriageDeck";
 import DraftsList from "@/components/DraftsList";
 import ComposeProvider from "@/components/ComposeProvider";
 import { DismissedThreadsProvider } from "@/components/DismissedThreadsProvider";
@@ -44,8 +31,6 @@ import OfflineIndicator from "@/components/OfflineIndicator";
 import MobileShell from "@/components/MobileShell";
 import AppBadgeSync from "@/components/AppBadgeSync";
 import KeyboardShortcuts from "@/components/KeyboardShortcuts";
-import CommandPaletteShortcut from "@/components/CommandPaletteShortcut";
-import KanbanViewToggle from "@/components/KanbanViewToggle";
 import { ContactsUIProvider } from "@/components/ContactsUIContext";
 import ContactsSidebarBody from "@/components/sidebar/ContactsSidebarBody";
 import SettingsSidebarBody from "@/components/sidebar/SettingsSidebarBody";
@@ -68,8 +53,6 @@ export default async function InboxLayout({
     mailboxes,
     identities,
     savedSearches,
-    inboxLayouts,
-    prefs,
     cookieStore,
     headerStore,
     assignedCount,
@@ -78,8 +61,6 @@ export default async function InboxLayout({
     listMailboxesForUser(user.id),
     listIdentities(user.id),
     listSavedSearches(user.id),
-    listInboxLayouts(user.id),
-    getUserPreferences(user.id),
     cookies(),
     headers(),
     // Sidebar badge for "Assigned to me" — keep with the rest of the layout
@@ -88,45 +69,25 @@ export default async function InboxLayout({
   ]);
   const sidebarCollapsed = cookieStore.get("sidebar-collapsed")?.value === "1";
 
-  // Auto-categorization tabs (#68). Layouts can't read searchParams in this
-  // Next, but the RSC request carries the URL on the `next-url` header so we
-  // can fish out `?category=` ourselves. Falls back to `referer` for the
-  // initial server render and to "primary" when neither is present. The
-  // CategoryTabs client component calls router.refresh() after pushing so
-  // the layout actually re-fetches with the new param.
-  const categoryParam = readCategoryFromHeaders(headerStore);
-  // Triage quadrant (#3 + #7). Same `next-url` workaround as category — the
-  // triage bar's client toggle pushes ?view=… and router.refresh()es, so the
-  // RSC payload sees the new param on the next render.
-  const quadrantParam = readQuadrantFromHeaders(headerStore);
   // Assignment status tab (#99). Same next-url workaround — `?status=resolved`
   // on /inbox/assigned switches the list query from active to resolved.
   const assignmentStatus = readAssignmentStatusFromHeaders(headerStore);
-  // Board view. `?view=board` on a mailbox scope swaps the chronological list
-  // for the Kanban board — a full-page view, the same shape as layout:<id>.
-  const boardViewRequested = readViewParamFromHeaders(headerStore) === "board";
   // Default open: this section is the whole point of the saved-search feature,
   // and it's empty for new users so collapsing-by-default would hide the
   // discoverability hint. Toggling writes a cookie that flips the default.
   const smartMailboxesOpen = cookieStore.get("smart-mailboxes-open")?.value !== "0";
-  // Same default-open rationale for the multi-pane Layouts section.
-  const inboxLayoutsOpen = cookieStore.get("inbox-layouts-open")?.value !== "0";
-
   // Validate the scope: "all", "vips", "drafts", "contacts", "templates",
   // "subscriptions", "settings", "help", "storage", "aliases", or a mailbox
   // the user has access to. Anything else falls back to "all" rather than
   // 404'ing the layout.
   const SPECIAL_SCOPES = new Set([
     "all",
-    "vips",
     "assigned",
     "drafts",
     "contacts",
     "templates",
-    "subscriptions",
     "settings",
     "help",
-    "storage",
     "aliases",
     "scheduled",
     // Follow-ups (issue #26): threads the user opted into follow-up that
@@ -146,63 +107,40 @@ export default async function InboxLayout({
     "archived",
   ]);
   // `domain:<id>` is a unified view across every mailbox the user can read on
-  // a given domain — picked up below in the listThreads filter. `layout:<id>`
-  // is a multi-pane split view rendered by MultiInboxLayout (see below).
-  // Each prefix is checked at scope-validation time so they coexist without
-  // bleed between features.
+  // a given domain — picked up below in the listThreads filter.
   const domainScopeId = scope.startsWith("domain:") ? scope.slice("domain:".length) : null;
   const matchedDomain = domainScopeId ? domains.find(d => d.id === domainScopeId) ?? null : null;
-  const layoutScopeId = scope.startsWith("layout:") ? scope.slice("layout:".length) : null;
-  const matchedLayout = layoutScopeId
-    ? inboxLayouts.find(l => l.id === layoutScopeId) ?? null
-    : null;
   const isValidScope =
     SPECIAL_SCOPES.has(scope) ||
     mailboxes.some(mb => mb.id === scope) ||
-    matchedDomain !== null ||
-    matchedLayout !== null;
+    matchedDomain !== null;
   const effectiveScope = isValidScope ? scope : "all";
 
   const isDrafts = effectiveScope === "drafts";
-  const isVips = effectiveScope === "vips";
   const isFollowups = effectiveScope === "followups";
   const isAssigned = effectiveScope === "assigned";
   const isSpam = effectiveScope === "spam";
   const isStarred = effectiveScope === "starred";
   const isArchived = effectiveScope === "archived";
   const isDomainScope = matchedDomain !== null && effectiveScope === scope;
-  const isLayoutScope = matchedLayout !== null && effectiveScope === scope;
-  // Board view is only offered on a single mailbox scope — the board owns a
-  // mailbox-specific column set (see lib/kanban.ts).
-  const isMailboxScope = mailboxes.some(mb => mb.id === effectiveScope);
-  const isBoardView = isMailboxScope && boardViewRequested;
   // Full-page scopes own the main area — no middle column, no thread/draft fetch.
-  // `layout:<id>` is treated as full-page too: the multi-pane MultiInboxLayout
-  // *is* the main column, and children (thread reader) takes over once a row
-  // is clicked into a /<threadId> URL.
   const isFullPage =
     effectiveScope === "contacts" ||
     effectiveScope === "templates" ||
-    effectiveScope === "subscriptions" ||
     effectiveScope === "settings" ||
     effectiveScope === "help" ||
-    effectiveScope === "storage" ||
     effectiveScope === "aliases" ||
-    effectiveScope === "scheduled" ||
-    isLayoutScope ||
-    isBoardView;
+    effectiveScope === "scheduled";
   const mailboxId =
     effectiveScope === "all" ||
     isDrafts ||
-    isVips ||
     isFollowups ||
     isAssigned ||
     isSpam ||
     isStarred ||
     isArchived ||
     isFullPage ||
-    isDomainScope ||
-    isLayoutScope
+    isDomainScope
       ? undefined
       : effectiveScope;
 
@@ -212,7 +150,7 @@ export default async function InboxLayout({
   // than ThreadList.
   const showResolvedAssignments = isAssigned && assignmentStatus === "resolved";
 
-  const [threads, drafts, resolvedAssignments, autoArchivedDigestCount] = await Promise.all([
+  const [threads, drafts, resolvedAssignments] = await Promise.all([
     isDrafts || isFullPage
       ? Promise.resolve([])
       : isFollowups
@@ -225,7 +163,7 @@ export default async function InboxLayout({
             // empty here so the active ThreadList doesn't briefly render.
             Promise.resolve([])
           : // Assigned-to-me (#27) spans every mailbox the user is a member of,
-            // just like VIPs but filtered on thread_assignments.assignee_id.
+            // filtered on thread_assignments.assignee_id.
             listAssignedToUser(user.id)
         : isSpam
         ? // Spam (#74) spans every mailbox — reported-spam messages were
@@ -241,70 +179,24 @@ export default async function InboxLayout({
           // anything the user has previously archived is findable in one
           // place, with includeMuted so muted-and-archived rows surface too.
           listThreads(user.id, { archivedOnly: true, includeMuted: true })
-        : isVips
-        ? // VIPs view spans every mailbox the user can read — see
-          // listVipThreads. Cross-mailbox by design: VIPs are a per-user
-          // concept, not per-mailbox.
-          listVipThreads(user.id)
-        : effectiveScope === "all"
-          ? // The triage bar's client toggle pushes ?view=<quadrant> and
-            // router.refresh()es. We read the param off `next-url` /
-            // `referer` headers (same workaround as ?category=) since
-            // layouts can't see searchParams as a prop.
-            //
-            // When the triage quadrant is "all" (Show all), drop the
-            // category filter too — otherwise the implicit
-            // category=primary default would hide every non-primary
-            // thread and "Show all" would render inbox-zero for users
-            // whose mail is mostly auto-categorised as promotions /
-            // updates / social.
-            listThreadsForTriage(user.id, {
-              quadrant: quadrantParam,
-              includeMuted: true,
-              // The unified "All inboxes" scope is meant to surface every
-              // thread the user has access to — archived included. Deriving
-              // this from quadrantParam was unreliable: layouts can't see
-              // searchParams, and the next-url/referer header workaround
-              // doesn't survive every router.refresh() so the layout often
-              // saw a stale quadrant and gated archived back out. Always
-              // including archived here keeps the listing consistent; the
-              // triage tabs still narrow the result by content (Primary
-              // action filters by (is_marketing=0, is_action_item=1) etc.).
-              includeArchived: true,
-              // Same rationale for category: the unified view doesn't apply
-              // the implicit category=primary default — the triage tabs are
-              // what should narrow this view.
-              category: undefined,
-            })
-          : listThreads(user.id, {
+        : listThreads(user.id, {
               mailboxId,
               domainId: isDomainScope ? matchedDomain!.id : undefined,
               // Per-mailbox views hide muted threads; the unified "all" / domain
               // views show them so muted mail is still findable without leaving
               // the inbox UI.
               includeMuted: mailboxId === undefined,
-              // Domain roll-ups don't render the category strip yet (the
-              // semantics across multi-mailbox domains need more thought),
-              // so don't filter on category there either.
-              category: isDomainScope ? undefined : categoryParam,
             }),
     isDrafts ? listDraftsForUser(user.id) : Promise.resolve([]),
     showResolvedAssignments
       ? listAssignedToUserResolved(user.id)
       : Promise.resolve([]),
-    // Auto-archive digest (0055). Only meaningful on the unified inbox and
-    // only for users who opted in. 24h window. Fetched alongside the list.
-    effectiveScope === "all" && prefs.auto_archive_marketing
-      ? countRecentAutoArchived(user.id, 24 * 60 * 60)
-      : Promise.resolve(0),
   ]);
 
   if (
     domains.length === 0 &&
     effectiveScope !== "settings" &&
     effectiveScope !== "help" &&
-    effectiveScope !== "storage" &&
-    effectiveScope !== "subscriptions" &&
     effectiveScope !== "aliases" &&
     effectiveScope !== "scheduled"
   ) {
@@ -313,7 +205,6 @@ export default async function InboxLayout({
         <ComposeProvider
           identities={identities}
           undoSendSeconds={user.undo_send_seconds}
-          defaultTrackOpens={prefs.default_track_opens}
         >
           <ComposeFromUrl />
           <AppBadgeSync />
@@ -326,7 +217,6 @@ export default async function InboxLayout({
                 initialCollapsed={sidebarCollapsed}
                 isAdmin={user.is_admin}
                 savedSearches={savedSearches}
-                inboxLayouts={inboxLayouts}
                 initialSmartOpen={smartMailboxesOpen}
                 assignedCount={assignedCount}
               />
@@ -342,9 +232,7 @@ export default async function InboxLayout({
 
   const scopeLabel = isDrafts
     ? "Drafts"
-    : isVips
-      ? "VIPs"
-      : isFollowups
+    : isFollowups
         ? "Follow-ups"
         : isAssigned
           ? "Assigned to me"
@@ -406,11 +294,6 @@ export default async function InboxLayout({
     <>
       <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
         <span className="text-sm font-medium truncate">{scopeLabel}</span>
-        {isMailboxScope && (
-          <div className="ml-auto">
-            <KanbanViewToggle />
-          </div>
-        )}
       </header>
       {isAssigned && <AssignmentStatusTabs />}
       {isDrafts ? (
@@ -419,7 +302,6 @@ export default async function InboxLayout({
         <ResolvedAssignmentsList items={resolvedAssignments} />
       ) : (
         <>
-          <AutoArchiveDigest count={autoArchivedDigestCount} />
           <ThreadList
             threads={threads}
             scope={effectiveScope}
@@ -435,14 +317,11 @@ export default async function InboxLayout({
       <ComposeProvider
         identities={identities}
         undoSendSeconds={user.undo_send_seconds}
-        defaultTrackOpens={prefs.default_track_opens}
       >
         <DismissedThreadsProvider>
         <ComposeFromUrl />
         <AppBadgeSync />
         <KeyboardShortcuts />
-        <CommandPaletteShortcut />
-        <TriageDeck />
         <SectionDrawerWrap
           mode={contactsMode ? "contacts" : "none"}
           contactsIdentities={mailboxIdentities}
@@ -457,9 +336,7 @@ export default async function InboxLayout({
                 initialCollapsed={sidebarCollapsed}
                 isAdmin={user.is_admin}
                 savedSearches={savedSearches}
-                inboxLayouts={inboxLayouts}
                 initialSmartOpen={smartMailboxesOpen}
-                initialLayoutsOpen={inboxLayoutsOpen}
                 assignedCount={assignedCount}
                 sectionBody={sectionBody}
               />
@@ -524,28 +401,6 @@ function TopBar({ mailboxes, scope }: { mailboxes: SearchMailbox[]; scope: strin
 
 // Categories the auto-categorizer emits. Anything outside this set in the
 // URL is silently ignored and we fall back to "primary".
-const VALID_CATEGORIES: ReadonlySet<string> = new Set([
-  "primary",
-  "promotions",
-  "updates",
-  "social",
-  "forums",
-]);
-
-function readQuadrantFromHeaders(
-  headerStore: Awaited<ReturnType<typeof headers>>,
-): TriageQuadrant {
-  const candidate =
-    headerStore.get("next-url") ?? headerStore.get("referer") ?? null;
-  if (!candidate) return DEFAULT_QUADRANT;
-  try {
-    const u = new URL(candidate, "http://localhost");
-    return parseQuadrant(u.searchParams.get("view"));
-  } catch {
-    return DEFAULT_QUADRANT;
-  }
-}
-
 function readAssignmentStatusFromHeaders(
   headerStore: Awaited<ReturnType<typeof headers>>,
 ): AssignmentStatus {
@@ -557,20 +412,6 @@ function readAssignmentStatusFromHeaders(
     return parseAssignmentStatus(u.searchParams.get("status"));
   } catch {
     return "active";
-  }
-}
-
-function readViewParamFromHeaders(
-  headerStore: Awaited<ReturnType<typeof headers>>,
-): string | null {
-  const candidate =
-    headerStore.get("next-url") ?? headerStore.get("referer") ?? null;
-  if (!candidate) return null;
-  try {
-    const u = new URL(candidate, "http://localhost");
-    return u.searchParams.get("view");
-  } catch {
-    return null;
   }
 }
 
@@ -586,31 +427,6 @@ function readMailboxParamFromHeaders(
   } catch {
     return "all";
   }
-}
-
-function readCategoryFromHeaders(
-  headerStore: Awaited<ReturnType<typeof headers>>,
-): MessageCategory {
-  // `next-url` is set by Next on RSC payload requests and carries the
-  // pathname + search; this is the workaround for layouts not receiving
-  // searchParams as a prop. Falls back to `referer` for the initial render
-  // (which carries the full URL the browser asked for).
-  const candidate =
-    headerStore.get("next-url") ?? headerStore.get("referer") ?? null;
-  if (!candidate) return "primary";
-  let qs: string;
-  try {
-    // next-url is path+query; referer is a full URL. URL parsing handles
-    // both when given a base.
-    const u = new URL(candidate, "http://localhost");
-    qs = u.search;
-  } catch {
-    return "primary";
-  }
-  const params = new URLSearchParams(qs);
-  const raw = params.get("category");
-  if (raw && VALID_CATEGORIES.has(raw)) return raw as MessageCategory;
-  return "primary";
 }
 
 function SignInPrompt() {

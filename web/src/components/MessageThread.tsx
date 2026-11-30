@@ -15,7 +15,6 @@ export interface MessageSummary {
   senderAddr: string; // seeds the avatar colour
   snippet: string;
   date: string; // pre-formatted (formatFullDate)
-  isVip: boolean;
 }
 
 interface Props {
@@ -176,7 +175,6 @@ function CollapsibleMessage({
             seed={summary.senderAddr || summary.senderText}
             label={summary.senderText}
             size="sm"
-            vip={summary.isVip}
           />
           <div className="min-w-0 flex-1 flex items-baseline gap-2 text-sm">
             <span className="shrink-0 max-w-[12rem] truncate font-medium text-neutral-800 dark:text-neutral-200">
