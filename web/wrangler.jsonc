@@ -11,6 +11,7 @@
   // ONLY via the Access-protected custom domain (configure it as a route /
   // custom domain in the Cloudflare dashboard).
   "workers_dev": false,
+  "routes": [{ "pattern": "inbox.sanjaybhagia.com", "custom_domain": true }],
   "compatibility_flags": [
     "nodejs_compat",
     "global_fetch_strictly_public"
@@ -31,7 +32,7 @@
     {
       "binding": "DB",
       "database_name": "orange-inbox",
-      "database_id": "eb1b4c90-36c6-4806-a38b-5c6ceb5dd1d5",
+      "database_id": "ab0b2671-8e8c-41c5-8ac3-b615fbc2bdd0",
       "migrations_dir": "../db/migrations"
     }
   ],
@@ -52,7 +53,7 @@
   "kv_namespaces": [
     {
       "binding": "DRAFTS",
-      "id": "89cd821d5d734f52b0fb29ea8d1859c4"
+      "id": "8e1253896cad48f0ab6805b2f954c4ab"
     }
   ],
 
@@ -75,8 +76,8 @@
   // private key is a Worker secret; provision via `pnpm vapid` →
   // `wrangler secret put VAPID_PRIVATE_KEY`. setup.sh handles bootstrap.
   "vars": {
-    "VAPID_PUBLIC_KEY": "BH8smumQaKTZZh9luj79lTPSVZEfCJbPW6smaIGieSbzYmHxDzEQyZ-wkMhsoOyLJqi6bxfHZTN8fl0YeezpdxE",
-    "VAPID_SUBJECT": "mailto:admin@example.com",
+    "VAPID_PUBLIC_KEY": "BFT0FwTlCjI0TzVfBj_h7HcMkq4okV67Bh67HAmlx7Pwbhwu8Xw5CjJE_xTkz_qGCxrw2j9dsIfS8nKm3-6UHPE",
+    "VAPID_SUBJECT": "mailto:sanjay.bhagia@gmail.com",
 
     // Cloudflare Access JWT verification. NOT secrets — safe to ship in vars.
     // The operator MUST fill both in before deploying, or the app fails closed
