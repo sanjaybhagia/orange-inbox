@@ -11,9 +11,17 @@ import {
   updateDraft,
 } from "./drafts";
 import { htmlToText } from "./html-text";
+import {
+  type LabelRow,
+  applyLabelToThread,
+  listLabelsForUser,
+  listThreadLabels,
+  removeLabelFromThread,
+} from "./labels";
 import { getThreadDetail, listMailboxesForUser, listThreads } from "./queries";
 import { SNIPPET_MARK_END, SNIPPET_MARK_START, searchThreads } from "./search";
 import { SendError, sendMessage } from "./send";
+import { setThreadArchived } from "./threads-mutate";
 
 // MCP server (Streamable HTTP, stateless JSON responses) so AI agents can
 // read the mailbox and prepare drafts. Agents never send unless the operator
@@ -140,6 +148,32 @@ async function messageText(m: { text_body: string | null; html_r2_key: string | 
   return text.length > MAX_BODY_CHARS ? `${text.slice(0, MAX_BODY_CHARS)}\n[truncated]` : text;
 }
 
+// Resolve a label by id, else by name. When a name exists both globally and
+// scoped to a mailbox, prefer the one scoped to this thread's mailbox.
+async function findLabel(userId: string, threadId: string, ref: string): Promise<LabelRow | null> {
+  const labels = await listLabelsForUser(userId);
+  const byId = labels.find(l => l.id === ref);
+  if (byId) return byId;
+  const named = labels.filter(l => l.name.toLowerCase() === ref.toLowerCase());
+  if (named.length <= 1) return named[0] ?? null;
+  const row = await getDb()
+    .prepare("SELECT mailbox_id FROM threads_index WHERE thread_id = ?")
+    .bind(threadId)
+    .first<{ mailbox_id: string }>();
+  return named.find(l => l.mailbox_id === row?.mailbox_id) ?? named.find(l => l.mailbox_id === null) ?? null;
+}
+
+// Same as creating a global label in the app: owned by the creator.
+async function createPersonalLabel(userId: string, name: string): Promise<LabelRow> {
+  if (name.length > 64) throw new ToolError("label name too long (64 characters max)");
+  const id = crypto.randomUUID();
+  await getDb()
+    .prepare("INSERT INTO labels (id, name, color, mailbox_id, created_by_user_id) VALUES (?, ?, NULL, NULL, ?)")
+    .bind(id, name, userId)
+    .run();
+  return { id, name, color: null, mailbox_id: null };
+}
+
 const TOOLS: Tool[] = [
   {
     name: "list_mailboxes",
@@ -189,6 +223,7 @@ const TOOLS: Tool[] = [
           unread: t.unread_count > 0,
           starred: t.starred === 1,
           archived: t.archived === 1,
+          labels: t.labels.map(l => l.name),
         }));
     },
   },
@@ -234,6 +269,8 @@ const TOOLS: Tool[] = [
         mailbox_id: detail.thread.mailbox_id,
         mailbox: `${detail.thread.mailbox_local_part}@${detail.thread.domain_name}`,
         can_draft: detail.thread.user_role !== "reader",
+        archived: detail.thread.archived === 1,
+        labels: (await listThreadLabels(detail.thread.id)).map(l => l.name),
         messages: await Promise.all(
           detail.messages.map(async m => ({
             message_id: m.id,
@@ -248,6 +285,82 @@ const TOOLS: Tool[] = [
           })),
         ),
       };
+    },
+  },
+  {
+    name: "archive_thread",
+    description: "Archive a conversation (removes it from the inbox; it stays searchable), or unarchive it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread_id: str("Thread to archive."),
+        archived: { type: "boolean", description: "false to move it back to the inbox. Default true." },
+      },
+      required: ["thread_id"],
+    },
+    async run(userId, args) {
+      const archived = args.archived !== false;
+      if (!(await setThreadArchived(userId, requireString(args, "thread_id"), archived))) {
+        throw new ToolError("thread not found");
+      }
+      return { archived };
+    },
+  },
+  {
+    name: "list_labels",
+    description: "List the labels you can apply.",
+    inputSchema: { type: "object", properties: {} },
+    async run(userId) {
+      return (await listLabelsForUser(userId)).map(l => ({
+        id: l.id,
+        name: l.name,
+        mailbox_id: l.mailbox_id,
+      }));
+    },
+  },
+  {
+    name: "add_label",
+    description:
+      "Add a label to a conversation, by label name or id. With create_if_missing, a new " +
+      "personal label is created when no label has that name.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread_id: str("Thread to label."),
+        label: str("Label name (case-insensitive) or id."),
+        create_if_missing: { type: "boolean", description: "Create the label if it doesn't exist. Default false." },
+      },
+      required: ["thread_id", "label"],
+    },
+    async run(userId, args) {
+      const threadId = requireString(args, "thread_id");
+      let label = await findLabel(userId, threadId, requireString(args, "label"));
+      if (!label && args.create_if_missing === true) {
+        label = await createPersonalLabel(userId, requireString(args, "label"));
+      }
+      if (!label) throw new ToolError("no such label; call list_labels or pass create_if_missing");
+      if (!(await applyLabelToThread(userId, label.id, threadId))) {
+        throw new ToolError("thread not found, or that label belongs to another mailbox");
+      }
+      return { labels: (await listThreadLabels(threadId)).map(l => l.name) };
+    },
+  },
+  {
+    name: "remove_label",
+    description: "Remove a label from a conversation, by label name or id.",
+    inputSchema: {
+      type: "object",
+      properties: { thread_id: str("Thread."), label: str("Label name (case-insensitive) or id.") },
+      required: ["thread_id", "label"],
+    },
+    async run(userId, args) {
+      const threadId = requireString(args, "thread_id");
+      const label = await findLabel(userId, threadId, requireString(args, "label"));
+      if (!label) throw new ToolError("no such label");
+      if (!(await removeLabelFromThread(userId, label.id, threadId))) {
+        throw new ToolError("thread not found");
+      }
+      return { labels: (await listThreadLabels(threadId)).map(l => l.name) };
     },
   },
   {

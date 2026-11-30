@@ -141,3 +141,26 @@ export async function setFollowUp(
     .bind(enabled ? 1 : 0, minutes, threadId)
     .run();
 }
+
+// Archive or unarchive a thread (the inbox listing reads threads_index).
+// Returns false when the user has no access to it.
+export async function setThreadArchived(
+  userId: string,
+  threadId: string,
+  archived: boolean,
+): Promise<boolean> {
+  if (!(await userCanAccessThread(userId, threadId))) return false;
+  await getDb()
+    .prepare("UPDATE threads_index SET archived = ? WHERE thread_id = ?")
+    .bind(archived ? 1 : 0, threadId)
+    .run();
+  try {
+    const mailboxId = await mailboxIdForThread(threadId);
+    if (mailboxId) {
+      await logAudit({ userId, mailboxId, threadId, action: archived ? "archive" : "unarchive" });
+    }
+  } catch (err) {
+    console.error("audit setThreadArchived failed", err);
+  }
+  return true;
+}

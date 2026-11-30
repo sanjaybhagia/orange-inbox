@@ -1,5 +1,7 @@
 import { getDb } from "./db";
 import type { User } from "./auth";
+import { logAudit, mailboxIdForThread } from "./audit";
+import { getMailDbForThread } from "./mail-db";
 
 // Labels are Gmail-style tags applied to threads (via message_labels rows).
 // A label scoped to a mailbox (mailbox_id NOT NULL) shows up only inside that
@@ -153,4 +155,77 @@ export async function canApplyLabelToThread(
   if (!row.access_user) return false;
   if (row.label_mailbox_id == null) return true; // global label
   return row.label_mailbox_id === row.thread_mailbox_id;
+}
+
+// Apply a label to every message in a thread. Writes the per-message rows in
+// the thread's mail DB and the denormalised (thread, label) row in control's
+// thread_labels, which the listing reads. Returns false when the user may not
+// apply this label to this thread.
+export async function applyLabelToThread(
+  userId: string,
+  labelId: string,
+  threadId: string,
+): Promise<boolean> {
+  if (!(await canApplyLabelToThread(userId, labelId, threadId))) return false;
+  const mailDb = await getMailDbForThread(threadId);
+  await Promise.all([
+    mailDb
+      .prepare(
+        `INSERT OR IGNORE INTO message_labels (message_id, label_id)
+           SELECT m.id, ?1 FROM messages m WHERE m.thread_id = ?2`,
+      )
+      .bind(labelId, threadId)
+      .run(),
+    getDb()
+      .prepare(
+        `INSERT INTO thread_labels (thread_id, label_id) VALUES (?, ?)
+         ON CONFLICT (thread_id, label_id) DO NOTHING`,
+      )
+      .bind(threadId, labelId)
+      .run(),
+  ]);
+  await auditLabel(userId, threadId, labelId, "label_add");
+  return true;
+}
+
+// Remove a label from a thread (both stores). Same access rule as apply.
+export async function removeLabelFromThread(
+  userId: string,
+  labelId: string,
+  threadId: string,
+): Promise<boolean> {
+  if (!(await canApplyLabelToThread(userId, labelId, threadId))) return false;
+  const mailDb = await getMailDbForThread(threadId);
+  await Promise.all([
+    mailDb
+      .prepare(
+        `DELETE FROM message_labels
+          WHERE label_id = ?1
+            AND message_id IN (SELECT id FROM messages WHERE thread_id = ?2)`,
+      )
+      .bind(labelId, threadId)
+      .run(),
+    getDb()
+      .prepare("DELETE FROM thread_labels WHERE thread_id = ? AND label_id = ?")
+      .bind(threadId, labelId)
+      .run(),
+  ]);
+  await auditLabel(userId, threadId, labelId, "label_remove");
+  return true;
+}
+
+async function auditLabel(
+  userId: string,
+  threadId: string,
+  labelId: string,
+  action: "label_add" | "label_remove",
+): Promise<void> {
+  try {
+    const mailboxId = await mailboxIdForThread(threadId);
+    if (mailboxId) {
+      await logAudit({ userId, mailboxId, threadId, action, payload: { label_id: labelId } });
+    }
+  } catch (err) {
+    console.error(`audit ${action} failed`, err);
+  }
 }

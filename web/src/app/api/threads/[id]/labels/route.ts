@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { UnauthenticatedError, requireUser } from "@/lib/auth";
-import { logAudit, mailboxIdForThread } from "@/lib/audit";
 import { getDb } from "@/lib/db";
-import { canApplyLabelToThread, listThreadLabels } from "@/lib/labels";
-import { getMailDbForThread } from "@/lib/mail-db";
+import { applyLabelToThread, listThreadLabels } from "@/lib/labels";
 
 // Thread-level labels: the per-message message_labels rows live in the
 // thread's mail DB (one per message in the thread), and a denormalised
@@ -60,46 +58,8 @@ export async function POST(
     const labelId = b?.label_id;
     if (!labelId) return NextResponse.json({ error: "label_id required" }, { status: 400 });
 
-    if (!(await canApplyLabelToThread(user.id, labelId, threadId))) {
+    if (!(await applyLabelToThread(user.id, labelId, threadId))) {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
-    }
-
-    const mailDb = await getMailDbForThread(threadId);
-    const controlDb = getDb();
-
-    // Per-message rows in the thread's mail DB, plus the denormalised
-    // (thread, label) row in control's thread_labels — used by the listing
-    // query to render label chips without a cross-DB JOIN.
-    await Promise.all([
-      mailDb
-        .prepare(
-          `INSERT OR IGNORE INTO message_labels (message_id, label_id)
-             SELECT m.id, ?1 FROM messages m WHERE m.thread_id = ?2`,
-        )
-        .bind(labelId, threadId)
-        .run(),
-      controlDb
-        .prepare(
-          `INSERT INTO thread_labels (thread_id, label_id) VALUES (?, ?)
-           ON CONFLICT (thread_id, label_id) DO NOTHING`,
-        )
-        .bind(threadId, labelId)
-        .run(),
-    ]);
-
-    try {
-      const mailboxId = await mailboxIdForThread(threadId);
-      if (mailboxId) {
-        await logAudit({
-          userId: user.id,
-          mailboxId,
-          threadId,
-          action: "label_add",
-          payload: { label_id: labelId },
-        });
-      }
-    } catch (err) {
-      console.error("audit label apply failed", err);
     }
 
     return NextResponse.json({ ok: true });
