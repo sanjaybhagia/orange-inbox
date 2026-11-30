@@ -15,8 +15,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "orange-inbox",
-      "database_id": "ab0b2671-8e8c-41c5-8ac3-b615fbc2bdd0",
+      "database_name": "orange-inbox-syd",
+      "database_id": "1ffa41d6-b1bf-4857-ac39-fc699257c8f8",
       "migrations_dir": "../db/migrations"
     }
   ],
