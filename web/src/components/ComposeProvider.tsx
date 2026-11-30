@@ -1718,18 +1718,25 @@ function ModalShell({
   // which pushed the sheet's header under the status bar. Track the visible
   // area instead of the layout viewport so the sheet always fills exactly it.
   const [vv, setVv] = useState<{ top: number; height: number } | null>(null);
+  const keyboardUp =
+    vv !== null && typeof window !== "undefined" && vv.height < window.innerHeight - 120;
   useEffect(() => {
     const view = window.visualViewport;
     if (!view) return;
     function sync() {
       if (!view) return;
       setVv({ top: view.offsetTop, height: view.height });
-      if (window.scrollY !== 0 && view.height >= window.innerHeight - 1) window.scrollTo(0, 0);
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
     }
     sync();
+    window.scrollTo(0, 0);
+    const root = document.documentElement;
+    const prevOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
     view.addEventListener("resize", sync);
     view.addEventListener("scroll", sync);
     return () => {
+      root.style.overflow = prevOverflow;
       view.removeEventListener("resize", sync);
       view.removeEventListener("scroll", sync);
     };
@@ -1753,8 +1760,11 @@ function ModalShell({
 
   return (
     <div
-      className="fixed inset-x-0 top-0 h-dvh z-50 flex items-end justify-end bg-black/30 sm:p-6"
-      style={vv ? { top: vv.top, height: vv.height } : undefined}
+      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/30 sm:items-end sm:p-6"
+      // Only follow the visual viewport while the keyboard is up; at rest the
+      // sheet simply fills the screen (iOS standalone reports odd viewport
+      // heights, and a stretched sheet can never be pushed above the top).
+      style={keyboardUp && vv ? { top: vv.top, height: vv.height, bottom: "auto" } : undefined}
       onClick={onBackdrop}
     >
       <div
@@ -1766,10 +1776,9 @@ function ModalShell({
           // status bar, and the send bar clear of the home indicator.
           paddingTop: "env(safe-area-inset-top)",
           // With the keyboard up the home indicator is hidden behind it.
-          paddingBottom:
-            vv && vv.height < window.innerHeight - 100 ? 0 : "env(safe-area-inset-bottom)",
+          paddingBottom: keyboardUp ? 0 : "env(safe-area-inset-bottom)",
         }}
-        className="w-full h-full sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
+        className="w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
         <div
           onTouchStart={onTouchStart}
