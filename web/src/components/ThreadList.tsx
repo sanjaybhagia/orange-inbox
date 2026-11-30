@@ -5,7 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
-import Avatar, { hashHue } from "./Avatar";
+import { Archive, Check, MailOpen, Star, Tag, Trash2, X } from "lucide-react";
+import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
 import LabelChip from "./LabelChip";
@@ -23,6 +24,9 @@ interface AppliableLabel {
   name: string;
   color: string | null;
 }
+
+const BULK_BTN =
+  "grid h-11 w-11 place-items-center rounded-full text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";
 
 const SWIPE_THRESHOLD_PX = 80;
 const SWIPE_MAX_VERTICAL_PX = 30;
@@ -223,9 +227,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     });
   }
 
-  function toggleAll(on: boolean) {
-    setSelected(on ? new Set(threads.map(t => t.id)) : new Set());
-  }
 
   async function runBulk(action: (id: string) => Promise<Response>) {
     if (selected.size === 0 || bulkBusy) return;
@@ -344,8 +345,6 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     router.refresh();
   }
 
-  const allSelected = threads.length > 0 && selected.size === threads.length;
-  const someSelected = selected.size > 0 && !allSelected;
 
   // Group threads into contiguous date buckets. We iterate in arrival order
   // (the server already sorts by last_message_at desc) and emit a new group
@@ -380,90 +379,73 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {selected.size > 0 && (
-        <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-3 py-2 text-sm">
-          <span className="text-neutral-600 dark:text-neutral-400">
+        <div className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-2">
+          <button
+            type="button"
+            onClick={() => setSelected(new Set())}
+            disabled={bulkBusy}
+            aria-label="Clear selection"
+            className={BULK_BTN}
+          >
+            <X size={20} strokeWidth={1.75} />
+          </button>
+          <span className="flex-1 text-[15px] font-semibold tabular-nums">
             {selected.size} selected
           </span>
-          <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" onClick={bulkArchive} disabled={bulkBusy} aria-label="Archive" title="Archive" className={BULK_BTN}>
+            <Archive size={20} strokeWidth={1.75} />
+          </button>
+          <button type="button" onClick={bulkMarkRead} disabled={bulkBusy} aria-label="Mark as read" title="Mark as read" className={BULK_BTN}>
+            <MailOpen size={20} strokeWidth={1.75} />
+          </button>
+          <div ref={labelMenuRef} className="relative">
             <button
               type="button"
-              onClick={bulkArchive}
+              onClick={() => (labelMenuOpen ? setLabelMenuOpen(false) : void openLabelMenu())}
               disabled={bulkBusy}
-              className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
+              aria-label="Apply label"
+              title="Apply label"
+              className={BULK_BTN}
             >
-              Archive
+              <Tag size={20} strokeWidth={1.75} />
             </button>
-            <button
-              type="button"
-              onClick={bulkMarkRead}
-              disabled={bulkBusy}
-              className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
-            >
-              Mark as read
-            </button>
-            <div ref={labelMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => (labelMenuOpen ? setLabelMenuOpen(false) : void openLabelMenu())}
-                disabled={bulkBusy}
-                className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
+            {labelMenuOpen && (
+              <div
+                className="absolute right-0 top-full mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-xl"
+                role="menu"
               >
-                Apply label
-              </button>
-              {labelMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-1 z-30 w-56 max-h-64 overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg"
-                  role="menu"
-                >
-                  {availableLabels === null && (
-                    <div className="px-3 py-2 text-xs text-neutral-500">Loading…</div>
-                  )}
-                  {availableLabels && availableLabels.length === 0 && (
-                    <div className="px-3 py-2 text-xs text-neutral-500">
-                      No labels yet.
-                    </div>
-                  )}
-                  {availableLabels && availableLabels.length > 0 && (
-                    <ul className="py-1">
-                      {availableLabels.map(l => (
-                        <li key={l.id}>
-                          <button
-                            type="button"
-                            onClick={() => bulkApplyLabel(l.id)}
-                            className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                          >
-                            <span
-                              aria-hidden
-                              className="inline-block w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: l.color ?? "#9ca3af" }}
-                            />
-                            <span className="truncate">{l.name}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={bulkDelete}
-              disabled={bulkBusy}
-              className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
-            >
-              Delete
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelected(new Set())}
-              disabled={bulkBusy}
-              className="rounded-md px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
-              aria-label="Clear selection"
-            >
-              ×
-            </button>
+                {availableLabels === null && (
+                  <div className="px-3 py-2 text-xs text-neutral-500">Loading…</div>
+                )}
+                {availableLabels && availableLabels.length === 0 && (
+                  <div className="px-3 py-2 text-xs text-neutral-500">No labels yet.</div>
+                )}
+                {availableLabels && availableLabels.length > 0 && (
+                  <ul className="py-1">
+                    {availableLabels.map(l => (
+                      <li key={l.id}>
+                        <button
+                          type="button"
+                          onClick={() => bulkApplyLabel(l.id)}
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900"
+                        >
+                          <span
+                            aria-hidden
+                            className="inline-block w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: l.color ?? "#9ca3af" }}
+                          />
+                          <span className="truncate">{l.name}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
+          <button type="button" onClick={bulkDelete} disabled={bulkBusy} aria-label="Delete" title="Delete" className={`${BULK_BTN} text-red-600 dark:text-red-400`}>
+            <Trash2 size={20} strokeWidth={1.75} />
+          </button>
         </div>
       )}
 
@@ -482,23 +464,8 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
       ) : (
         <ul
           ref={listRef}
-          className="flex-1 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800"
+          className="flex-1 overflow-y-auto overscroll-contain pb-28 md:pb-4"
         >
-          {threads.length > 0 && (
-            <li className="px-4 py-2 flex items-center gap-3 text-xs text-neutral-500 bg-neutral-50/60 dark:bg-neutral-900/30">
-              <input
-                type="checkbox"
-                aria-label="Select all"
-                checked={allSelected}
-                ref={el => {
-                  if (el) el.indeterminate = someSelected;
-                }}
-                onChange={e => toggleAll(e.target.checked)}
-                className="cursor-pointer"
-              />
-              <span>{allSelected ? "All selected" : "Select all"}</span>
-            </li>
-          )}
           {groups.map(group => (
             // Fragment-grouped so the sticky header <li> and row <li>s remain
             // direct children of the outer <ul> (valid HTML, divide-y still
@@ -510,7 +477,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                 aria-label={group.label}
                 // top-0 inside the scrolling <ul>; z-10 so headers sit above
                 // row content but below the bulk-action bar (z-20).
-                className="sticky top-0 z-10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 bg-neutral-50/95 dark:bg-neutral-900/80 backdrop-blur border-y border-neutral-200 dark:border-neutral-800"
+                className="sticky top-0 z-10 px-5 pt-4 pb-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400 bg-white/95 dark:bg-neutral-950/95 backdrop-blur"
               >
                 {group.label}
               </li>
@@ -522,6 +489,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                   showDomain={showDomain}
                   isActive={activeThreadId === t.id}
                   isSelected={selected.has(t.id)}
+                  selectionMode={selected.size > 0}
                   isExiting={dismissed.isDismissed(t.id)}
                   enterIndex={orderIndex.get(t.id) ?? 0}
                   onExited={onExited}
@@ -562,6 +530,7 @@ interface ThreadRowProps {
   showDomain: boolean;
   isActive: boolean;
   isSelected: boolean;
+  selectionMode: boolean;
   // True once the thread is optimistically dismissed (archived/deleted). The
   // row stays mounted to play its collapse animation; `onExited` then drops it.
   isExiting: boolean;
@@ -578,6 +547,7 @@ function ThreadRow({
   showDomain,
   isActive,
   isSelected,
+  selectionMode,
   isExiting,
   enterIndex,
   onExited,
@@ -603,7 +573,6 @@ function ThreadRow({
   // read rows would just be visual noise. The hsl() values use a low
   // saturation in light mode and a slightly lower lightness in dark so the
   // flair reads as a tint, not a stripe of paint.
-  const flairHue = hashHue(t.last_from_addr || sender || "?");
 
   // Follow-up (issue #26). When the user has opted this thread in AND
   // `last_message_at` is older than the configured cadence, show a
@@ -714,14 +683,14 @@ function ThreadRow({
       {swiping && (
         <div
           aria-hidden
-          className={`md:hidden absolute inset-y-0 right-0 flex items-center justify-end pr-4 text-xs font-medium ${
+          className={`md:hidden absolute inset-y-0 right-0 flex items-center justify-end pr-6 ${
             archiveRevealed
               ? "bg-[var(--color-brand)] text-white"
               : "bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300"
           }`}
           style={{ width: Math.min(-dragX, window.innerWidth) }}
         >
-          Archive
+          <Archive size={20} strokeWidth={1.9} />
         </div>
       )}
       <div
@@ -729,117 +698,129 @@ function ThreadRow({
           transform: swiping ? `translateX(${dragX}px)` : undefined,
           transition: animating ? "transform 150ms ease-out" : undefined,
         }}
-        className="bg-white dark:bg-neutral-950 relative"
+        className={`relative ${
+          isActive || isSelected
+            ? "bg-[color-mix(in_srgb,var(--color-brand)_8%,transparent)]"
+            : "bg-white dark:bg-neutral-950 md:hover:bg-neutral-50 md:dark:hover:bg-neutral-900/60"
+        }`}
       >
-        {isUnread && (
-          <span
-            aria-hidden
-            className="absolute left-0 top-0 bottom-0 w-[3px] dark:hidden"
-            style={{ backgroundColor: `hsl(${flairHue} 55% 60%)` }}
-          />
-        )}
-        {isUnread && (
-          <span
-            aria-hidden
-            className="absolute left-0 top-0 bottom-0 w-[3px] hidden dark:block"
-            style={{ backgroundColor: `hsl(${flairHue} 45% 38%)` }}
-          />
-        )}
         <div className="flex items-stretch">
-          <label
-            className={`flex items-center justify-center pl-3 pr-2 cursor-pointer ${
-              isActive ? "bg-[var(--color-brand)]/10" : ""
-            }`}
-            onClick={e => e.stopPropagation()}
+          <button
+            type="button"
+            onClick={() => onToggleSelect(!isSelected)}
+            aria-pressed={isSelected}
+            aria-label={isSelected ? `Deselect ${sender}` : `Select ${sender}`}
+            className="shrink-0 pl-4 pr-3 pt-3.5 self-start"
           >
-            <input
-              type="checkbox"
-              checked={isSelected}
-              onChange={e => onToggleSelect(e.target.checked)}
-              aria-label={`Select ${sender}`}
-              className="cursor-pointer"
-            />
-          </label>
+            {isSelected ? (
+              <span className="grid h-10 w-10 place-items-center rounded-full bg-[var(--color-brand)] text-white">
+                <Check size={20} strokeWidth={2.25} />
+              </span>
+            ) : (
+              <Avatar seed={avatarSeed} label={sender} size="lg" />
+            )}
+          </button>
           <Link
             data-thread-row
             href={`/inbox/${encodeURIComponent(scope)}/${t.id}`}
+            onClick={e => {
+              // In selection mode a tap toggles the row instead of opening it.
+              if (selectionMode) {
+                e.preventDefault();
+                onToggleSelect(!isSelected);
+              }
+            }}
+            onContextMenu={e => {
+              // Long-press on touch / right-click starts selection.
+              if (!selectionMode) {
+                e.preventDefault();
+                onToggleSelect(true);
+              }
+            }}
             style={{
               paddingTop: "var(--row-py)",
               paddingBottom: "var(--row-py)",
-              paddingRight: "var(--row-px)",
             }}
-            className={`flex-1 min-w-0 block ${
-              isActive
-                ? "bg-[var(--color-brand)]/10"
-                : "hover:bg-neutral-100 dark:hover:bg-neutral-900"
-            }`}
+            className="flex-1 min-w-0 block pr-5 border-b border-neutral-100 dark:border-neutral-900"
           >
-            <div className="flex items-start gap-3">
-              <Avatar seed={avatarSeed} label={sender} size="md" />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`truncate flex-1 text-[15px] ${
+                  isUnread
+                    ? "font-semibold text-neutral-950 dark:text-white"
+                    : "text-neutral-700 dark:text-neutral-300"
+                }`}
+              >
+                {sender}
+                {t.message_count > 1 && (
+                  <span className="ml-1.5 text-xs font-normal text-neutral-400 tabular-nums">
+                    {t.message_count}
+                  </span>
+                )}
+              </span>
+              <span
+                className={`shrink-0 text-xs tabular-nums ${
+                  isUnread ? "font-medium text-[var(--color-brand)]" : "text-neutral-400"
+                }`}
+              >
+                {showDomain && t.domain_name && (
+                  <span className="font-normal text-neutral-400">{projectName(t.domain_name)} · </span>
+                )}
+                {formatThreadDate(t.last_message_at)}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 min-w-0">
+              <span
+                className={`truncate flex-1 text-sm ${
+                  isUnread
+                    ? "font-medium text-neutral-900 dark:text-neutral-100"
+                    : "text-neutral-600 dark:text-neutral-400"
+                }`}
+              >
+                {subject}
+              </span>
+              {t.starred === 1 && (
+                <Star
+                  size={14}
+                  aria-label="Starred"
+                  className="shrink-0 fill-amber-400 text-amber-400"
+                />
+              )}
+              {isUnread && (
+                <span
+                  aria-label="Unread"
+                  className="shrink-0 h-2 w-2 rounded-full bg-[var(--color-brand)]"
+                />
+              )}
+            </div>
+            <div className="mt-0.5 line-clamp-1 text-[13px] text-neutral-500 dark:text-neutral-500">
+              {t.last_snippet || ""}
+            </div>
+            {(t.labels.length > 0 || showWaitingBadge) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {t.labels.map(l => (
+                  <LabelChip key={l.id} name={l.name} color={l.color} />
+                ))}
+                {showWaitingBadge && (
                   <span
-                    className={`truncate flex-1 text-sm ${
-                      isUnread
-                        ? "font-semibold text-neutral-900 dark:text-neutral-100"
-                        : "text-neutral-700 dark:text-neutral-300"
-                    }`}
+                    className="inline-flex items-center rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 px-1.5 py-0.5 text-[11px] font-medium"
+                    title={`Waiting on reply — ${waitingDays} day${waitingDays === 1 ? "" : "s"}`}
                   >
-                    {sender}
+                    Waiting {waitingDays}d
                   </span>
-                  {t.starred === 1 && (
-                    <span
-                      className="shrink-0 text-xs text-yellow-500"
-                      aria-label="Starred"
-                      title="Starred"
-                    >
-                      ★
-                    </span>
-                  )}
-                  <span className="shrink-0 text-xs text-neutral-500">
-                    {formatThreadDate(t.last_message_at)}
-                  </span>
-                </div>
-                <div
-                  className={`flex items-center gap-1.5 min-w-0 text-sm ${
-                    isUnread ? "font-medium" : "text-neutral-700 dark:text-neutral-300"
-                  }`}
-                >
-                  {t.labels.length > 0 && (
-                    <span className="flex items-center gap-1 shrink-0">
-                      {t.labels.map(l => (
-                        <LabelChip key={l.id} name={l.name} color={l.color} />
-                      ))}
-                    </span>
-                  )}
-                  <span className="truncate min-w-0">
-                    {subject}
-                    {t.message_count > 1 && (
-                      <span className="ml-1 text-xs text-neutral-500">
-                        ({t.message_count})
-                      </span>
-                    )}
-                  </span>
-                  {showWaitingBadge && (
-                    <span
-                      className="shrink-0 inline-flex items-center gap-1 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 px-1.5 py-0.5 text-[10px] font-medium"
-                      title={`Waiting on reply — ${waitingDays} day${waitingDays === 1 ? "" : "s"}`}
-                    >
-                      ⏰ Waiting {waitingDays}d
-                    </span>
-                  )}
-                </div>
-                <div className="truncate text-xs text-neutral-500">{t.last_snippet || ""}</div>
-                {showDomain && (
-                  <div className="mt-1 text-[10px] uppercase tracking-wider text-neutral-400">
-                    {t.domain_name}
-                  </div>
                 )}
               </div>
-            </div>
+            )}
           </Link>
         </div>
       </div>
     </li>
   );
+}
+
+// "kumbaa.app" -> "Kumbaa". The project name reads better than a raw domain
+// on a phone-width row; the full address is one tap away in the thread.
+function projectName(domain: string): string {
+  const base = domain.split(".")[0] ?? domain;
+  return base.charAt(0).toUpperCase() + base.slice(1);
 }

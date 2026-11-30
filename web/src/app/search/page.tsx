@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import { listMailboxesForUser } from "@/lib/queries";
 import {
@@ -99,18 +100,29 @@ export default async function SearchPage(props: Props) {
     : [];
 
   return (
-    <div className="flex flex-col h-screen">
-      <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-3">
+    <div className="flex flex-col h-dvh bg-white dark:bg-neutral-950">
+      <header
+        className="border-b border-neutral-200/80 dark:border-neutral-800"
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
+      >
+        <div className="flex items-center gap-1 px-2 py-2 sm:px-4">
         <Link
           href="/inbox/all"
-          className="text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 shrink-0"
+          aria-label="Back to inbox"
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
         >
-          ← Inbox
+          <ChevronLeft size={24} strokeWidth={1.75} />
         </Link>
         <div className="flex-1 max-w-2xl">
-          <SearchBar defaultQuery={q} defaultScope={scope} mailboxes={searchMailboxes} />
+          <SearchBar
+            defaultQuery={q}
+            defaultScope={scope}
+            mailboxes={searchMailboxes}
+            autoFocus={!q.trim()}
+          />
         </div>
         {q.trim() && <SaveSearchButton query={q} />}
+        </div>
       </header>
 
       {!q.trim() ? (
@@ -163,7 +175,7 @@ function ResultList({ results, query }: { results: SearchResult[]; query: string
                 <div className="mt-0.5 text-xs text-neutral-500 line-clamp-2">
                   {renderSnippet(r.match_snippet)}
                 </div>
-                <div className="mt-1 text-[10px] uppercase tracking-wider text-neutral-400">
+                <div className="mt-1.5 text-xs text-neutral-400">
                   {r.mailbox_local_part}@{r.domain_name}
                 </div>
               </Link>

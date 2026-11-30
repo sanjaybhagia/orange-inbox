@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
 
 interface MailboxOption {
   id: string;
@@ -14,6 +15,7 @@ interface Props {
   defaultScope?: string;
   mailboxes?: MailboxOption[];
   placeholder?: string;
+  autoFocus?: boolean;
 }
 
 // Top-of-page search input. Behaviour is context-aware: when the user has
@@ -31,6 +33,7 @@ export default function SearchBar({
   defaultScope = "all",
   mailboxes = [],
   placeholder,
+  autoFocus = false,
 }: Props) {
   const [value, setValue] = useState(defaultQuery);
   // Mode is fixed by the current scope at render time — the user can't
@@ -68,9 +71,31 @@ export default function SearchBar({
         e.preventDefault();
         submit();
       }}
-      className="flex w-full items-stretch gap-2"
+      className="flex w-full items-center gap-2"
     >
-      {mode === "mail" && (
+      <label className="sr-only" htmlFor="orange-search-input">
+        {resolvedPlaceholder}
+      </label>
+      <div className="relative flex-1 min-w-0">
+        <Search
+          size={17}
+          strokeWidth={1.9}
+          aria-hidden
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400"
+        />
+        <input
+          id="orange-search-input"
+          type="search"
+          enterKeyHint="search"
+          autoFocus={autoFocus}
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          placeholder={resolvedPlaceholder}
+          title={mode === "mail" ? SEARCH_OPERATOR_HINT : undefined}
+          className="h-10 w-full rounded-full border border-transparent bg-neutral-100 dark:bg-neutral-900 pl-10 pr-4 text-sm placeholder:text-neutral-500 focus:border-neutral-300 dark:focus:border-neutral-700 focus:bg-white dark:focus:bg-neutral-950 focus:outline-none"
+        />
+      </div>
+      {mode === "mail" && mailboxes.length > 0 && (
         <>
           <label className="sr-only" htmlFor="orange-search-scope">
             Search scope
@@ -79,7 +104,7 @@ export default function SearchBar({
             id="orange-search-scope"
             value={scope}
             onChange={e => setScope(e.target.value)}
-            className="hidden sm:block shrink-0 max-w-[12rem] rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-sm focus:border-[var(--color-brand)] focus:outline-none"
+            className="hidden sm:block shrink-0 max-w-[12rem] h-10 rounded-full border border-neutral-200 dark:border-neutral-800 bg-transparent px-3 text-sm text-neutral-600 dark:text-neutral-300 focus:outline-none"
           >
             <option value="all">All inboxes</option>
             {mailboxes.map(m => (
@@ -90,36 +115,6 @@ export default function SearchBar({
           </select>
         </>
       )}
-      <label className="sr-only" htmlFor="orange-search-input">
-        {resolvedPlaceholder}
-      </label>
-      <div className="relative flex-1 min-w-0">
-        <input
-          id="orange-search-input"
-          type="search"
-          value={value}
-          onChange={e => setValue(e.target.value)}
-          placeholder={resolvedPlaceholder}
-          className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 pr-8 text-sm focus:border-[var(--color-brand)] focus:outline-none"
-        />
-        {mode === "mail" && (
-          <span
-            // Lightweight operator hint. Native `title` keeps this dependency-free
-            // until the operator help modal in #58 lands.
-            title={SEARCH_OPERATOR_HINT}
-            aria-label="Search operator help"
-            className="absolute right-2 top-1/2 -translate-y-1/2 flex h-5 w-5 cursor-help select-none items-center justify-center rounded-full border border-neutral-300 dark:border-neutral-600 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400"
-          >
-            ?
-          </span>
-        )}
-      </div>
-      <button
-        type="submit"
-        className="shrink-0 rounded-md bg-[var(--color-brand)] px-4 text-sm font-medium text-white hover:opacity-90"
-      >
-        Search
-      </button>
     </form>
   );
 }

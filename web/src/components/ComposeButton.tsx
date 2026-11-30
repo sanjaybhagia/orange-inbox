@@ -1,5 +1,6 @@
 "use client";
 
+import { SquarePen } from "lucide-react";
 import { useCompose } from "./ComposeProvider";
 
 export default function ComposeButton({
@@ -31,8 +32,9 @@ export default function ComposeButton({
       type="button"
       data-action="compose"
       onClick={() => compose.open({ preferredScope: scope })}
-      className="w-full rounded-md bg-[var(--color-brand)] px-3 py-2 text-sm font-medium text-white hover:brightness-95"
+      className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-brand)] px-3 text-sm font-medium text-white shadow-sm hover:brightness-95"
     >
+      <SquarePen size={17} strokeWidth={2} />
       Compose
     </button>
   );

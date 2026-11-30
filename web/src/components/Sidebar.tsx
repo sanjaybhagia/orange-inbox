@@ -1,10 +1,30 @@
 "use client";
 
 import Link from "next/link";
+import {
+  Archive,
+  AtSign,
+  BellRing,
+  CircleHelp,
+  Clock,
+  File,
+  Inbox,
+  LayoutTemplate,
+  Mail,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Settings,
+  ShieldAlert,
+  Star,
+  UserCheck,
+  Users,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { DomainRow, MailboxRow } from "@/lib/queries";
 import type { SavedSearchRow } from "@/lib/saved-searches";
-import Avatar from "./Avatar";
+import { colorForSeed } from "./Avatar";
 import ComposeButton from "./ComposeButton";
 
 const COLLAPSED_COOKIE = "sidebar-collapsed";
@@ -292,15 +312,17 @@ export default function Sidebar({
   return (
     <aside
       data-no-print
-      className={`sidebar shrink-0 border-r border-neutral-200 dark:border-neutral-800 flex flex-col transition-[width] duration-150 ${
-        collapsed ? "w-16" : "w-64"
+      className={`sidebar shrink-0 md:border-r border-neutral-200/80 dark:border-neutral-800 flex flex-col transition-[width] duration-150 ${
+        collapsed ? "w-16" : "w-[288px] md:w-64"
       }`}
     >
-      <div className={`p-3 flex items-center ${collapsed ? "justify-center" : "gap-2"}`}>
+      <div className={`h-14 px-3 flex items-center ${collapsed ? "justify-center" : "gap-2.5 pl-4"}`}>
         {!collapsed && (
           <>
-            <span className="inline-block w-3 h-3 rounded-full bg-[var(--color-brand)]" />
-            <span className="font-display text-[1.0625rem] font-semibold tracking-tight truncate">
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--color-brand)] text-white">
+              <Mail size={16} strokeWidth={2.25} />
+            </span>
+            <span className="text-[15px] font-semibold tracking-tight truncate">
               Orange Inbox
             </span>
           </>
@@ -314,13 +336,13 @@ export default function Sidebar({
           aria-controls="orange-sidebar-nav"
           className={`${
             collapsed ? "" : "ml-auto"
-          } rounded p-1 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100`}
+          } hidden md:grid h-9 w-9 place-items-center rounded-lg text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-neutral-100`}
         >
-          {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+          {collapsed ? <PanelLeftOpen size={18} strokeWidth={1.75} /> : <PanelLeftClose size={18} strokeWidth={1.75} />}
         </button>
       </div>
 
-      <div className={`pb-3 ${collapsed ? "px-2" : "px-3"}`}>
+      <div className={`hidden md:block pb-3 ${collapsed ? "px-2" : "px-3"}`}>
         <SectionPrimaryAction scope={scope} collapsed={collapsed} />
       </div>
 
@@ -349,7 +371,6 @@ export default function Sidebar({
         )}
       </nav>
 
-      {!collapsed && <QuickSearchHint />}
 
       {/*
         Settings + Help sit at the bottom of the drawer — common Gmail/Slack
@@ -369,25 +390,25 @@ export default function Sidebar({
             href="/inbox/all"
             label="Mail"
             active={isMailScope(scope)}
-            icon={<MailNavIcon />}
+            icon={<Mail size={18} strokeWidth={1.75} />}
           />
           <UtilityIcon
             href="/inbox/contacts"
             label="Contacts"
             active={scope === "contacts"}
-            icon={<ContactsIcon />}
+            icon={<Users size={18} strokeWidth={1.75} />}
           />
           <UtilityIcon
             href="/inbox/settings"
             label="Settings"
             active={scope === "settings"}
-            icon={<SettingsIcon />}
+            icon={<Settings size={18} strokeWidth={1.75} />}
           />
           <UtilityIcon
             href="/inbox/help"
             label="Help"
             active={scope === "help"}
-            icon={<HelpIcon />}
+            icon={<CircleHelp size={18} strokeWidth={1.75} />}
           />
         </div>
       </div>
@@ -441,7 +462,7 @@ function SectionEventButton({
         aria-label={label}
         className="w-full h-10 flex items-center justify-center rounded-md bg-[var(--color-brand)] text-white hover:brightness-95"
       >
-        <PlusIcon />
+        <Plus size={16} strokeWidth={2} />
       </button>
     );
   }
@@ -451,18 +472,11 @@ function SectionEventButton({
       onClick={fire}
       className="w-full inline-flex items-center justify-center gap-1 rounded-md bg-[var(--color-brand)] px-3 py-2 text-sm font-medium text-white hover:brightness-95"
     >
-      <PlusIcon /> {label}
+      <Plus size={16} strokeWidth={2} /> {label}
     </button>
   );
 }
 
-function PlusIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 2.5a.75.75 0 0 1 .75.75v4h4a.75.75 0 0 1 0 1.5h-4v4a.75.75 0 0 1-1.5 0v-4h-4a.75.75 0 0 1 0-1.5h4v-4A.75.75 0 0 1 8 2.5Z" />
-    </svg>
-  );
-}
 
 function sectionLabel(scope: string): string {
   if (scope === "contacts") return "Contact filters";
@@ -502,7 +516,7 @@ function MailNavBody({
         href="/inbox/all"
         label="All inboxes"
         active={scope === "all"}
-        icon={<InboxIcon />}
+        icon={<Inbox size={18} strokeWidth={1.75} />}
         collapsed={collapsed}
         unreadCount={totalUnread}
       />
@@ -510,70 +524,71 @@ function MailNavBody({
           href="/inbox/starred"
           label="Starred"
           active={scope === "starred"}
-          icon={<StarredIcon />}
+          icon={<Star size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/followups"
           label="Follow-ups"
           active={scope === "followups"}
-          icon={<FollowUpsIcon />}
+          icon={<BellRing size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/assigned"
           label="Assigned to me"
           active={scope === "assigned"}
-          icon={<AssignedIcon />}
+          icon={<UserCheck size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
           unreadCount={assignedCount}
         />
+        <div className="my-2 mx-3 border-t border-neutral-200 dark:border-neutral-800" />
         <SpecialLink
           href="/inbox/drafts"
           label="Drafts"
           active={scope === "drafts"}
-          icon={<DraftIcon />}
+          icon={<File size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/templates"
           label="Templates"
           active={scope === "templates"}
-          icon={<TemplatesIcon />}
+          icon={<LayoutTemplate size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/aliases"
           label="Aliases"
           active={scope === "aliases"}
-          icon={<AliasesIcon />}
+          icon={<AtSign size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/scheduled"
           label="Scheduled"
           active={scope === "scheduled"}
-          icon={<ScheduledIcon />}
+          icon={<Clock size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/spam"
           label="Spam"
           active={scope === "spam"}
-          icon={<SpamIcon />}
+          icon={<ShieldAlert size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink
           href="/inbox/archived"
           label="Archived"
           active={scope === "archived"}
-          icon={<ArchivedIcon />}
+          icon={<Archive size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
 
         {!collapsed && domainEntries.length > 0 && (
-          <div className="mt-5 mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-            Mailboxes
+          <div className="mt-6 mb-1.5 px-3 text-xs font-medium text-neutral-500">
+            Projects
           </div>
         )}
 
@@ -618,7 +633,7 @@ function UtilityIcon({
       className={`flex items-center justify-center w-9 h-9 rounded-md ${
         active
           ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)]"
-          : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900 hover:text-neutral-900 dark:hover:text-neutral-100"
+          : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 hover:text-neutral-900 dark:hover:text-neutral-100"
       }`}
     >
       {icon}
@@ -651,7 +666,7 @@ function SpecialLink({
         className={`relative flex items-center justify-center w-10 h-10 mx-auto my-0.5 rounded-md ${
           active
             ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)]"
-            : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+            : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
         }`}
       >
         {icon}
@@ -667,12 +682,14 @@ function SpecialLink({
   return (
     <Link
       href={href}
-      className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-sm ${
+      aria-current={active ? "page" : undefined}
+      className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm ${
         active
-          ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+          ? "bg-[color-mix(in_srgb,var(--color-brand)_12%,transparent)] text-[var(--color-brand)] font-medium"
+          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
       }`}
     >
+      <span className={`shrink-0 ${active ? "" : "text-neutral-500 dark:text-neutral-400"}`}>{icon}</span>
       <span className={`truncate flex-1 ${hasUnread && !active ? "font-semibold text-neutral-900 dark:text-neutral-100" : ""}`}>
         {label}
       </span>
@@ -738,7 +755,7 @@ function DomainEntry({
         className={`relative flex items-center justify-center w-10 h-10 mx-auto my-0.5 rounded-md ${
           domainActive || childActive
             ? "bg-[var(--color-brand)]/15"
-            : "hover:bg-neutral-100 dark:hover:bg-neutral-900"
+            : "hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
         } ${domainDrag.dragClass}`}
         draggable
         onDragStart={domainDrag.onDragStart}
@@ -840,10 +857,10 @@ function ExpandableDomainGroup({
         <Link
           href={`/inbox/${domainScope}`}
           aria-current={domainActive ? "page" : undefined}
-          className={`flex-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm min-w-0 ${
+          className={`flex-1 flex h-10 items-center gap-3 rounded-lg px-3 text-sm min-w-0 ${
             domainActive
-              ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-              : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+              ? "bg-[color-mix(in_srgb,var(--color-brand)_12%,transparent)] text-[var(--color-brand)] font-medium"
+              : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
           }`}
         >
           <DomainAvatar domain={domain} active={domainActive} />
@@ -855,7 +872,7 @@ function ExpandableDomainGroup({
           onClick={toggle}
           aria-expanded={expanded}
           aria-label={expanded ? `Collapse ${domain.name}` : `Expand ${domain.name}`}
-          className="ml-0.5 px-1 rounded text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+          className="ml-0.5 grid w-9 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
         >
           <ChevronToggle expanded={expanded} />
         </button>
@@ -951,7 +968,7 @@ function SidebarMailbox({
         className={`relative flex items-center justify-center w-10 h-10 mx-auto my-0.5 rounded-md ${
           active
             ? "bg-[var(--color-brand)]/15"
-            : "hover:bg-neutral-100 dark:hover:bg-neutral-900"
+            : "hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
         } ${drag?.dragClass ?? ""}`}
       >
         <MailboxAvatar mb={mb} active={active} />
@@ -977,15 +994,15 @@ function SidebarMailbox({
       onDragLeave={drag?.onDragLeave}
       onDrop={drag?.onDrop}
       onDragEnd={drag?.onDragEnd}
-      className={`flex items-center gap-2 rounded-md py-1.5 text-sm min-w-0 ${
-        indent ? "pl-4 pr-2" : "px-2"
+      className={`flex h-9 items-center gap-3 rounded-lg text-sm min-w-0 ${
+        indent ? "pl-11 pr-3" : "px-3"
       } ${
         active
-          ? "bg-[var(--color-brand)]/15 text-[var(--color-brand)] font-medium"
-          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+          ? "bg-[color-mix(in_srgb,var(--color-brand)_12%,transparent)] text-[var(--color-brand)] font-medium"
+          : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
       } ${drag?.dragClass ?? ""}`}
     >
-      <MailboxAvatar mb={mb} active={active} />
+      {!indent && <MailboxAvatar mb={mb} active={active} />}
       <span
         className={`truncate flex-1 ${
           hasUnread && !active ? "font-semibold text-neutral-900 dark:text-neutral-100" : ""
@@ -996,9 +1013,9 @@ function SidebarMailbox({
       {mb.is_shared === 1 && (
         <span
           title={`${mb.member_count} members`}
-          className="ml-1 shrink-0 text-[10px] uppercase tracking-wider text-neutral-500"
+          className="ml-1 shrink-0 text-xs text-neutral-500"
         >
-          shared
+          Shared
         </span>
       )}
       {hasUnread && <UnreadBadge count={mb.unread_count} active={active} />}
@@ -1027,16 +1044,27 @@ function UnreadBadge({ count, active }: { count: number; active: boolean }) {
 // Mailbox avatar: 2-letter chip seeded by domain so all mailboxes on the same
 // domain share a tint, with the local-part initial in front to differentiate
 // siblings (e.g. hello@example.com → "HE", support@example.com → "SE").
-function MailboxAvatar({ mb, active = false }: { mb: MailboxRow; active?: boolean }) {
-  const initials = ((mb.local_part[0] ?? "?") + (mb.domain_name[0] ?? "?")).toUpperCase();
-  return <Avatar seed={mb.domain_name} label={initials} size="sm" ringed={active} />;
+function MailboxAvatar({ mb }: { mb: MailboxRow; active?: boolean }) {
+  return <ProjectMark name={mb.domain_name} />;
 }
 
 // Domain avatar (used for multi-mailbox domain headers): 2-letter chip seeded
 // by domain so its colour matches its child mailboxes.
-function DomainAvatar({ domain, active = false }: { domain: DomainRow; active?: boolean }) {
-  const initials = domain.name.slice(0, 2).toUpperCase();
-  return <Avatar seed={domain.name} label={initials} size="sm" ringed={active} />;
+function DomainAvatar({ domain }: { domain: DomainRow; active?: boolean }) {
+  return <ProjectMark name={domain.name} />;
+}
+
+// One-letter rounded tile per project, tinted from the domain so a project
+// keeps the same colour everywhere in the drawer.
+function ProjectMark({ name }: { name: string }) {
+  return (
+    <span
+      aria-hidden
+      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[11px] font-semibold ${colorForSeed(name)}`}
+    >
+      {(name[0] ?? "?").toUpperCase()}
+    </span>
+  );
 }
 
 function SmartMailboxes({
@@ -1058,10 +1086,10 @@ function SmartMailboxes({
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-1 px-3 pb-1 text-xs uppercase tracking-wider text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+        className="flex w-full items-center gap-1 px-3 pb-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
       >
         <ChevronTwistyIcon open={open} />
-        <span className="truncate">Smart Mailboxes</span>
+        <span className="truncate">Saved searches</span>
       </button>
       {open && (
         savedSearches.length === 0 ? (
@@ -1082,43 +1110,14 @@ function SmartMailboxLink({ saved }: { saved: SavedSearchRow }) {
     <Link
       href={href}
       title={saved.query}
-      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
+      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60"
     >
-      <SearchPinIcon />
+      <Search size={16} strokeWidth={1.75} className="text-neutral-400" />
       <span className="truncate flex-1">{saved.name}</span>
     </Link>
   );
 }
 
-// Tiny "⌘K Quick search" affordance above the utility row — text-only by
-// design so it doesn't compete with the BottomLink icons. Renders the right
-// modifier glyph for the visitor's platform (⌘ on macOS, Ctrl elsewhere)
-// and stays visually quiet via muted text + no border / no background.
-//
-// We avoid a useEffect/setState dance for platform detection — the kbd
-// glyph is purely cosmetic, so reading navigator.userAgent directly via
-// useState's lazy initialiser (client-only since the parent is "use client")
-// keeps the render single-pass. SSR can't reach this branch because the
-// Sidebar is a client component.
-function QuickSearchHint() {
-  const isMac = useState(() => {
-    if (typeof navigator === "undefined") return false;
-    // userAgentData.platform is the modern source of truth, but Safari still
-    // doesn't ship it; fall back to the user-agent string for now.
-    const platform =
-      (navigator as Navigator & { userAgentData?: { platform?: string } })
-        .userAgentData?.platform ?? navigator.userAgent;
-    return /mac/i.test(platform);
-  })[0];
-  const mod = isMac ? "⌘" : "Ctrl";
-  return (
-    <div className="px-3 pb-1.5 text-[11px] text-neutral-500 dark:text-neutral-500 select-none">
-      <kbd className="font-mono">{mod}</kbd>
-      <kbd className="ml-0.5 font-mono">K</kbd>
-      <span className="ml-1.5">Quick search</span>
-    </div>
-  );
-}
 
 function ChevronTwistyIcon({ open }: { open: boolean }) {
   return (
@@ -1150,171 +1149,23 @@ function ChevronToggle({ expanded }: { expanded: boolean }) {
   );
 }
 
-function SearchPinIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      aria-hidden
-      className="text-neutral-500"
-    >
-      <path d="M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-.5 3.5 3 3a.75.75 0 1 1-1.06 1.06l-3-3a.75.75 0 0 1 1.06-1.06Z" />
-    </svg>
-  );
-}
-
-function ChevronLeftIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M10.78 3.22a.75.75 0 0 1 0 1.06L7.06 8l3.72 3.72a.75.75 0 1 1-1.06 1.06L5.47 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z" />
-    </svg>
-  );
-}
-
-function ChevronRightIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M5.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 1 1-1.06-1.06L8.94 8 5.22 4.28a.75.75 0 0 1 0-1.06Z" />
-    </svg>
-  );
-}
-
-function InboxIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M3 2a1 1 0 0 0-1 1v6h3.07a1 1 0 0 1 .98.81 2 2 0 0 0 3.9 0 1 1 0 0 1 .98-.81H14V3a1 1 0 0 0-1-1H3Zm-1 8v3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3h-2.18a3.5 3.5 0 0 1-5.64 0H2Z" />
-    </svg>
-  );
-}
-
-function DraftIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M11.06 1.94a1.5 1.5 0 0 1 2.12 0l.88.88a1.5 1.5 0 0 1 0 2.12l-7.94 7.94a2 2 0 0 1-.88.5l-2.62.7a.5.5 0 0 1-.62-.62l.7-2.62a2 2 0 0 1 .5-.88l7.86-7.94Z" />
-    </svg>
-  );
-}
-
-function ContactsIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M5.5 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm5.25-.5a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM2 13c0-1.93 1.57-3.5 3.5-3.5S9 11.07 9 13v.5H2V13Zm8 .5V13c0-1-.27-1.94-.74-2.74A4.7 4.7 0 0 1 10.75 10c1.79 0 3.25 1.46 3.25 3.25v.25H10Z" />
-    </svg>
-  );
-}
-
-function TemplatesIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M5 1.5A1.5 1.5 0 0 1 6.5 0h6A1.5 1.5 0 0 1 14 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 5 9.5v-8Zm-2.5 3a.5.5 0 0 1 .5.5v9.5h7.5a.5.5 0 0 1 0 1H3a1 1 0 0 1-1-1V5a.5.5 0 0 1 .5-.5Z" />
-    </svg>
-  );
-}
-
-function AliasesIcon() {
-  // Two overlapping name tags — visually distinct from Subscriptions / Vips
-  // / Mailbox so the row is recognisable at a glance.
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2h5A1.5 1.5 0 0 1 11 3.5v.75H4.5A1.5 1.5 0 0 0 3 5.75V3.5Z" />
-      <path d="M5 5.75A1.5 1.5 0 0 1 6.5 4.25h5A1.5 1.5 0 0 1 13 5.75v6.75A1.5 1.5 0 0 1 11.5 14h-5A1.5 1.5 0 0 1 5 12.5V5.75Zm2.25 1.5a.75.75 0 1 0 0 1.5h3.5a.75.75 0 0 0 0-1.5h-3.5Zm0 2.5a.75.75 0 1 0 0 1.5h2a.75.75 0 0 0 0-1.5h-2Z" />
-    </svg>
-  );
-}
-
-// Starred glyph — 5-point star rendered as an
-// outline so the two adjacent rows in the sidebar are distinguishable
-// at a glance.
-function StarredIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M8 1.6 9.86 5.35l4.14.6-3 2.93.71 4.13L8 11.06l-3.71 1.95.71-4.13-3-2.93L6.14 5.35 8 1.6Z" />
-    </svg>
-  );
-}
-
-// Follow-ups icon — clock face with a small "out" arrow, visually distinct
-// from the Scheduled clock (which is a plain clock) and the Remind bell.
-// Signals "this is about something you sent that's still hanging".
-function FollowUpsIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Zm.75 2.5a.75.75 0 0 0-1.5 0v3.25c0 .2.08.39.22.53l2 2a.75.75 0 1 0 1.06-1.06L8.75 7.94V5Z" />
-    </svg>
-  );
-}
-
-// "Assigned to me" — person-with-check glyph. Matches the geometry of the
-// other 16x16 sidebar icons (filled, currentColor).
-function AssignedIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M6 1.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm-4 11c0-2.21 1.79-4 4-4s4 1.79 4 4v.5H2v-.5Zm12.78-5.78a.75.75 0 0 0-1.06-1.06L11 8.44 9.78 7.22a.75.75 0 0 0-1.06 1.06l1.75 1.75a.75.75 0 0 0 1.06 0l3.25-3.31Z" />
-    </svg>
-  );
-}
-
-function ScheduledIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm.75 3.5v3.69l2.53 1.46a.75.75 0 1 1-.75 1.3L7.625 9.16A.75.75 0 0 1 7.25 8.5v-4a.75.75 0 0 1 1.5 0Z" />
-    </svg>
-  );
-}
-
-function ArchivedIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="1.5" y="2.5" width="13" height="3" rx="0.5" />
-      <path d="M2.5 5.5v7a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-7" />
-      <path d="M6 8.5h4" />
-    </svg>
-  );
-}
-
-function SpamIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm-.75 3.5a.75.75 0 0 1 1.5 0v4a.75.75 0 0 1-1.5 0v-4ZM8 12.05a.95.95 0 1 1 0-1.9.95.95 0 0 1 0 1.9Z" />
-    </svg>
-  );
-}
-
-function HelpIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm.05 11.25a.95.95 0 1 1 0-1.9.95.95 0 0 1 0 1.9Zm1.6-4.41c-.59.36-.85.61-.85 1.06v.35a.75.75 0 0 1-1.5 0v-.35c0-1.18.78-1.79 1.42-2.18.55-.34.83-.6.83-1.07 0-.66-.55-1.15-1.32-1.15-.86 0-1.27.49-1.5 1.06a.75.75 0 1 1-1.39-.56C5.62 4.18 6.55 3 8.23 3c1.6 0 2.82 1.06 2.82 2.65 0 1.18-.78 1.79-1.4 2.19Z" />
-    </svg>
-  );
-}
 
 
-function SettingsIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M9.405 1.05a.75.75 0 0 0-.81 0l-.97.583a.75.75 0 0 1-.69.045l-1.05-.45a.75.75 0 0 0-.79.146l-.834.835a.75.75 0 0 1-.598.218l-1.13-.084a.75.75 0 0 0-.79.554l-.314 1.087a.75.75 0 0 1-.45.5l-1.04.42a.75.75 0 0 0-.45.79l.187 1.115a.75.75 0 0 1-.146.62l-.69.89a.75.75 0 0 0 0 .91l.69.89a.75.75 0 0 1 .146.62l-.187 1.115a.75.75 0 0 0 .45.79l1.04.42a.75.75 0 0 1 .45.5l.314 1.087a.75.75 0 0 0 .79.554l1.13-.084a.75.75 0 0 1 .598.218l.834.835a.75.75 0 0 0 .79.146l1.05-.45a.75.75 0 0 1 .69.045l.97.583a.75.75 0 0 0 .81 0l.97-.583a.75.75 0 0 1 .69-.045l1.05.45a.75.75 0 0 0 .79-.146l.834-.835a.75.75 0 0 1 .598-.218l1.13.084a.75.75 0 0 0 .79-.554l.314-1.087a.75.75 0 0 1 .45-.5l1.04-.42a.75.75 0 0 0 .45-.79l-.187-1.115a.75.75 0 0 1 .146-.62l.69-.89a.75.75 0 0 0 0-.91l-.69-.89a.75.75 0 0 1-.146-.62l.187-1.115a.75.75 0 0 0-.45-.79l-1.04-.42a.75.75 0 0 1-.45-.5l-.314-1.087a.75.75 0 0 0-.79-.554l-1.13.084a.75.75 0 0 1-.598-.218l-.834-.835a.75.75 0 0 0-.79-.146l-1.05.45a.75.75 0 0 1-.69-.045l-.97-.583ZM8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6Z" />
-    </svg>
-  );
-}
 
-function MailNavIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-      <path d="M2.5 3A1.5 1.5 0 0 0 1 4.5v7A1.5 1.5 0 0 0 2.5 13h11a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 13.5 3h-11Zm.5 1.94 5 3.06 5-3.06v.41L8.4 8.39a.8.8 0 0 1-.8 0L3 5.35v-.41Z" />
-    </svg>
-  );
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // Treat "everything mail-related" as the active state for the Mail bottom-row
 // icon: All inboxes, per-mailbox views, drafts/templates/scheduled/

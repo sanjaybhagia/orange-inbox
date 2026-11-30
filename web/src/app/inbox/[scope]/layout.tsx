@@ -222,6 +222,8 @@ export default async function InboxLayout({
               />
             }
             topBar={<TopBar mailboxes={[]} scope={effectiveScope} />}
+            title="Inbox"
+            scope={effectiveScope}
             list={null}
             main={<FirstMailboxPrompt />}
           />
@@ -243,7 +245,9 @@ export default async function InboxLayout({
           : isArchived
           ? "Archived"
           : effectiveScope === "all"
-          ? "All inboxes"
+          ? "Inbox"
+          : PAGE_TITLES[effectiveScope]
+          ? PAGE_TITLES[effectiveScope]
           : isDomainScope
             ? matchedDomain!.name
             : (() => {
@@ -292,8 +296,8 @@ export default async function InboxLayout({
 
   const listContent = isFullPage ? null : (
     <>
-      <header className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
-        <span className="text-sm font-medium truncate">{scopeLabel}</span>
+      <header className="hidden md:flex h-12 shrink-0 items-center px-5">
+        <h1 className="text-[15px] font-semibold tracking-tight truncate">{scopeLabel}</h1>
       </header>
       {isAssigned && <AssignmentStatusTabs />}
       {isDrafts ? (
@@ -342,6 +346,8 @@ export default async function InboxLayout({
               />
             }
             topBar={<TopBar mailboxes={searchMailboxes} scope={effectiveScope} />}
+            title={scopeLabel}
+            scope={effectiveScope}
             list={listContent}
             main={children}
           />
@@ -386,10 +392,19 @@ interface SearchMailbox {
   domain_name: string;
 }
 
+const PAGE_TITLES: Record<string, string> = {
+  settings: "Settings",
+  contacts: "Contacts",
+  templates: "Templates",
+  help: "Help",
+  aliases: "Aliases",
+  scheduled: "Scheduled",
+};
+
 function TopBar({ mailboxes, scope }: { mailboxes: SearchMailbox[]; scope: string }) {
   return (
-    <div className="px-3 py-2 sm:px-4">
-      <div className="max-w-3xl flex items-center gap-2">
+    <div className="px-4 py-2.5">
+      <div className="max-w-2xl flex items-center gap-2">
         <div className="flex-1 min-w-0">
           <SearchBar mailboxes={mailboxes} defaultScope={scope} />
         </div>

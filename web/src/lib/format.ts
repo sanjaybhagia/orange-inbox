@@ -21,8 +21,17 @@ export function senderLabel(addr: string | null, name: string | null): string {
   return "Unknown";
 }
 
-export function formatFullDate(unixSeconds: number): string {
-  return new Date(unixSeconds * 1000).toLocaleString();
+// Compact absolute timestamp: "7:39 AM" today, "Nov 30, 7:39 AM" this year,
+// "Nov 30, 2025" before that.
+export function formatFullDate(unixSeconds: number, now = Date.now()): string {
+  const d = new Date(unixSeconds * 1000);
+  const today = new Date(now);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return time;
+  if (d.getFullYear() === today.getFullYear()) {
+    return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  }
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 // Coarse date bucket label for thread-list section dividers. Buckets:

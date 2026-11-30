@@ -1,5 +1,6 @@
 "use client";
 
+import { EllipsisVertical } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
@@ -130,11 +131,9 @@ export default function MessageMenu({ messageId, fromAddr, direction }: Props) {
         aria-label="More message options"
         aria-haspopup="menu"
         aria-expanded={open}
-        className="rounded-md border border-transparent p-1 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200 disabled:opacity-50"
+        className="grid h-9 w-9 place-items-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200 disabled:opacity-50"
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-          <path d="M8 4a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 4Zm0 5.25A1.25 1.25 0 1 0 8 6.75a1.25 1.25 0 0 0 0 2.5Zm0 5.25A1.25 1.25 0 1 0 8 12a1.25 1.25 0 0 0 0 2.5Z" />
-        </svg>
+        <EllipsisVertical size={18} strokeWidth={1.75} />
       </button>
       {open && (
         <div
@@ -142,7 +141,7 @@ export default function MessageMenu({ messageId, fromAddr, direction }: Props) {
           role="menu"
           aria-label="Message actions"
           onKeyDown={onMenuKey}
-          className="absolute right-0 top-full mt-1 z-30 w-56 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg"
+          className="absolute right-0 top-full mt-1 z-30 w-56 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-xl"
         >
           <a
             href={`/api/messages/${messageId}/raw`}

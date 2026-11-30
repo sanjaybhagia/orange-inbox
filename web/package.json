@@ -28,6 +28,7 @@
     "aws4fetch": "^1.0.20",
     "jose": "^6.2.3",
     "lexical": "^0.42.0",
+    "lucide-react": "^1.84.0",
     "mimetext": "^3.0.28",
     "next": "16.2.6",
     "postal-mime": "^2.7.4",

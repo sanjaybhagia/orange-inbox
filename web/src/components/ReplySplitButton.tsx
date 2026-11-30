@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { Reply, ReplyAll } from "lucide-react";
 import { useCompose } from "./ComposeProvider";
 import { htmlToQuotedText } from "@/lib/html-text";
 import { sanitizeQuotedHtml } from "@/lib/quoted-html";
@@ -58,33 +59,10 @@ export default function ReplySplitButton({
 }: Props) {
   const compose = useCompose();
   const [loading, setLoading] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirm, setConfirm] = useState<null | {
     nextTo: string[];
     nextCc: string[];
   }>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Outside-click + Escape dismiss for the chevron menu — same pattern
-  // the rest of the toolbar's popovers use.
-  useEffect(() => {
-    if (!menuOpen) return;
-    function onDown(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenuOpen(false);
-    }
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
-
   function computeReplyAllRecipients(): { nextTo: string[]; nextCc: string[] } {
     const myAddrs = new Set(
       compose.identities.map(i => `${i.local_part}@${i.domain_name}`.toLowerCase()),
@@ -161,12 +139,10 @@ export default function ReplySplitButton({
   }
 
   function doReply() {
-    setMenuOpen(false);
     void openComposer({ toAddrs: replyToAddrs });
   }
 
   function doReplyAll() {
-    setMenuOpen(false);
     const { nextTo, nextCc } = computeReplyAllRecipients();
     if (nextTo.length + nextCc.length > RECIPIENT_GUARD_THRESHOLD) {
       setConfirm({ nextTo, nextCc });
@@ -177,56 +153,28 @@ export default function ReplySplitButton({
 
   return (
     <>
-      <div className="relative inline-flex" ref={menuRef}>
+      <div className="flex items-center gap-2">
         <button
           type="button"
           data-action="reply"
           onClick={doReply}
           disabled={loading}
-          className={`inline-flex h-8 items-center justify-center px-3 text-sm font-medium text-white bg-[var(--color-brand)] hover:brightness-95 disabled:opacity-60 ${
-            replyAllAvailable ? "rounded-l-md" : "rounded-md"
-          }`}
+          className="inline-flex h-11 flex-1 md:flex-none items-center justify-center gap-2 rounded-full bg-[var(--color-brand)] px-6 text-[15px] font-medium text-white hover:brightness-95 active:scale-[0.98] transition-transform disabled:opacity-60"
         >
+          <Reply size={18} strokeWidth={2} />
           {loading ? "Loading…" : "Reply"}
         </button>
         {replyAllAvailable && (
           <button
             type="button"
-            data-action="reply-menu"
-            onClick={() => setMenuOpen(o => !o)}
+            data-action="reply-all"
+            onClick={doReplyAll}
             disabled={loading}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-label="Reply options"
-            title="Reply options"
-            className="inline-flex h-8 w-7 items-center justify-center rounded-r-md text-sm font-medium text-white bg-[var(--color-brand)] hover:brightness-95 border-l border-white/20 disabled:opacity-60"
+            className="inline-flex h-11 flex-1 md:flex-none items-center justify-center gap-2 rounded-full border border-neutral-300 dark:border-neutral-700 px-6 text-[15px] font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-900 active:scale-[0.98] transition-transform disabled:opacity-60"
           >
-            ▾
+            <ReplyAll size={18} strokeWidth={2} />
+            Reply all
           </button>
-        )}
-        {menuOpen && replyAllAvailable && (
-          <div
-            role="menu"
-            aria-label="Reply options"
-            className="absolute right-0 top-full mt-1 z-30 w-40 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={doReply}
-              className="block w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:outline-none"
-            >
-              Reply
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={doReplyAll}
-              className="block w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:outline-none"
-            >
-              Reply all
-            </button>
-          </div>
         )}
       </div>
       {confirm && (

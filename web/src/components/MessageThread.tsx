@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import Avatar from "./Avatar";
-import ThreadCollapseToggle from "./ThreadCollapseToggle";
 
 // One-liner summary used when a message is collapsed. The parent
 // (`ThreadView`) renders these server-side from the message rows so this
@@ -59,11 +58,6 @@ export default function MessageThread({ messages, defaultExpandedIds }: Props) {
     return defaultSet.has(id);
   }
 
-  const expandedCount = messages.reduce(
-    (n, m) => (isExpanded(m.summary.id) ? n + 1 : n),
-    0,
-  );
-
   // Scroll the focused message into view once on the client. Effect-only:
   // SSR can't scroll anyway, and we want this to fire even if the message
   // would have been expanded by the default heuristic already.
@@ -87,34 +81,9 @@ export default function MessageThread({ messages, defaultExpandedIds }: Props) {
     });
   }
 
-  function expandAll() {
-    const next = new Map<string, boolean>();
-    for (const m of messages) next.set(m.summary.id, true);
-    setOverride(next);
-  }
-
-  function collapseAll() {
-    const next = new Map<string, boolean>();
-    for (const m of messages) next.set(m.summary.id, false);
-    setOverride(next);
-  }
-
-  // Render toolbar only when there's something to actually collapse — for
-  // 1- and 2-message threads the controls are noise. Matches Gmail's
-  // heuristic.
-  const showToolbar = messages.length > 2;
-
   return (
     <>
-      {showToolbar && (
-        <ThreadCollapseToggle
-          totalCount={messages.length}
-          expandedCount={expandedCount}
-          onExpandAll={expandAll}
-          onCollapseAll={collapseAll}
-        />
-      )}
-      <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+      <div className="divide-y divide-neutral-100 dark:divide-neutral-900 border-t border-neutral-100 dark:border-neutral-900">
         {messages.map(({ summary, full }) => (
           <CollapsibleMessage
             key={summary.id}
@@ -167,25 +136,27 @@ function CollapsibleMessage({
         <button
           type="button"
           onClick={onToggle}
-          className="w-full text-left px-4 py-2.5 sm:px-6 flex items-center gap-3 hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
+          className="w-full text-left px-5 py-3 md:px-8 flex items-center gap-3 hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
           aria-expanded={false}
           aria-controls={`msg-${summary.id}`}
         >
           <Avatar
             seed={summary.senderAddr || summary.senderText}
             label={summary.senderText}
-            size="sm"
+            size="md"
           />
-          <div className="min-w-0 flex-1 flex items-baseline gap-2 text-sm">
-            <span className="shrink-0 max-w-[12rem] truncate font-medium text-neutral-800 dark:text-neutral-200">
-              {summary.senderText}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-neutral-500">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                {summary.senderText}
+              </span>
+              <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
+                {summary.date}
+              </span>
+            </div>
+            <div className="truncate text-[13px] text-neutral-500">
               {summary.snippet || "(no preview)"}
-            </span>
-            <span className="shrink-0 text-xs text-neutral-400">
-              {summary.date}
-            </span>
+            </div>
           </div>
         </button>
       )}

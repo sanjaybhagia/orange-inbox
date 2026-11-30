@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleCheck, RotateCcw, UserCheck, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
@@ -185,104 +186,74 @@ export default function AssignButton({
     : null;
 
   return (
-    <div className="flex items-center gap-1" data-toolbar-group="assignment">
+    <div className="flex items-center" data-toolbar-group="assignment">
       {error && <span className="text-xs text-red-600">{error}</span>}
-      {!assignment ? (
-        <>
+      <div ref={wrapRef} className="relative">
+        <button
+          type="button"
+          data-action="assign-menu"
+          onClick={() => setMenuOpen(o => !o)}
+          disabled={isPending}
+          title={chipLabel ?? "Assign"}
+          aria-label={chipLabel ?? "Assign"}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          className={`${ICON_BTN} ${
+            assignment && !isResolved
+              ? isMine
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-sky-600 dark:text-sky-400"
+              : ""
+          }`}
+        >
+          {assignment && !isResolved ? (
+            <UserCheck size={20} strokeWidth={1.75} />
+          ) : (
+            <UserPlus size={20} strokeWidth={1.75} />
+          )}
+        </button>
+        {menuOpen && (
+          <AssignMenu
+            members={members}
+            currentUserId={currentUserId}
+            onPick={assignTo}
+            onClear={unassign}
+            assignment={assignment}
+          />
+        )}
+      </div>
+      {assignment &&
+        (isResolved ? (
           <button
             type="button"
-            data-action="claim"
-            onClick={() => assignTo(currentUserId)}
+            data-action="reopen"
+            onClick={reopen}
             disabled={isPending}
-            title="Claim this thread"
-            className="rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-900/30 dark:text-emerald-300 px-3 py-1.5 text-sm hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50"
+            title="Reopen"
+            aria-label="Reopen"
+            className={ICON_BTN}
           >
-            Claim
+            <RotateCcw size={20} strokeWidth={1.75} />
           </button>
-          <div ref={wrapRef} className="relative">
-            <button
-              type="button"
-              data-action="assign-menu"
-              onClick={() => setMenuOpen(o => !o)}
-              disabled={isPending}
-              title="Assign to teammate"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
-            >
-              ▾
-            </button>
-            {menuOpen && (
-              <AssignMenu
-                members={members}
-                currentUserId={currentUserId}
-                onPick={assignTo}
-                onClear={unassign}
-                assignment={assignment}
-              />
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          <div ref={wrapRef} className="relative">
-            <button
-              type="button"
-              data-action="assign-menu"
-              onClick={() => setMenuOpen(o => !o)}
-              disabled={isPending}
-              title={chipLabel || ""}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              className={`inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-sm disabled:opacity-50 ${
-                isResolved
-                  ? "border-neutral-300 bg-neutral-100 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700"
-                  : isMine
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-900/30 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
-                    : "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-900/60 dark:bg-sky-900/30 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50"
-              }`}
-            >
-              <span className="truncate max-w-[14ch]">{chipLabel}</span>
-              <span aria-hidden>▾</span>
-            </button>
-            {menuOpen && (
-              <AssignMenu
-                members={members}
-                currentUserId={currentUserId}
-                onPick={assignTo}
-                onClear={unassign}
-                assignment={assignment}
-              />
-            )}
-          </div>
-          {isResolved ? (
-            <button
-              type="button"
-              data-action="reopen"
-              onClick={reopen}
-              disabled={isPending}
-              title="Reopen — return to the assignee's active queue"
-              className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
-            >
-              Reopen
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-action="resolve"
-              onClick={resolve}
-              disabled={isPending}
-              title="Mark this assignment resolved — clears it from /inbox/assigned"
-              className="rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-900/30 dark:text-emerald-300 px-3 py-1.5 text-sm hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-50"
-            >
-              ✓ Resolve
-            </button>
-          )}
-        </>
-      )}
+        ) : (
+          <button
+            type="button"
+            data-action="resolve"
+            onClick={resolve}
+            disabled={isPending}
+            title="Resolve"
+            aria-label="Resolve"
+            className={ICON_BTN}
+          >
+            <CircleCheck size={20} strokeWidth={1.75} />
+          </button>
+        ))}
     </div>
   );
 }
+
+const ICON_BTN =
+  "grid h-10 w-10 place-items-center rounded-full text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";
 
 function AssignMenu({
   members,
@@ -300,7 +271,7 @@ function AssignMenu({
   return (
     <div
       role="menu"
-      className="absolute right-0 z-20 mt-1 w-64 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-lg overflow-hidden"
+      className="absolute right-0 z-30 mt-1 w-64 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xl overflow-hidden"
     >
       {members === null ? (
         <div className="px-3 py-2 text-xs text-neutral-500">Loading members…</div>
@@ -317,12 +288,12 @@ function AssignMenu({
                   type="button"
                   onClick={() => onPick(m.user_id)}
                   disabled={isAssignee}
-                  className={`flex w-full items-center justify-between px-3 py-1.5 text-sm text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-60 disabled:cursor-default ${
+                  className={`flex w-full items-center justify-between px-3 py-2.5 text-sm text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-60 disabled:cursor-default ${
                     isAssignee ? "bg-neutral-50 dark:bg-neutral-900/50" : ""
                   }`}
                 >
                   <span className="truncate">
-                    {isSelf ? "Me" : m.display_name?.trim() || m.email}
+                    {isSelf ? "Assign to me" : m.display_name?.trim() || m.email}
                     {!isSelf && m.display_name && (
                       <span className="ml-2 text-xs text-neutral-500">
                         {m.email}
@@ -330,8 +301,8 @@ function AssignMenu({
                     )}
                   </span>
                   {isAssignee && (
-                    <span className="ml-2 shrink-0 text-[10px] uppercase tracking-wider text-neutral-500">
-                      assigned
+                    <span className="ml-2 shrink-0 text-xs text-neutral-500">
+                      Assigned
                     </span>
                   )}
                 </button>
@@ -345,7 +316,7 @@ function AssignMenu({
           <button
             type="button"
             onClick={onClear}
-            className="block w-full px-3 py-1.5 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+            className="block w-full px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
           >
             Unassign
           </button>

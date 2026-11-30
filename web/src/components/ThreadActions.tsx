@@ -1,5 +1,20 @@
 "use client";
 
+import {
+  Archive,
+  ArchiveRestore,
+  Bell,
+  BellRing,
+  Clock,
+  EllipsisVertical,
+  Mail,
+  Pin,
+  PinOff,
+  Star,
+  Trash2,
+  Volume2,
+  VolumeOff,
+} from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "./ToastProvider";
@@ -406,28 +421,38 @@ export default function ThreadActions({
   const isDeletePending = pending?.kind === "delete";
   const anyPending = pending !== null;
 
+  const menuItem =
+    "flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:bg-neutral-100 dark:focus:bg-neutral-900 focus:outline-none disabled:opacity-50";
+
   return (
     <>
-      {/*
-        Assignment lives in its own toolbar group so the parallel follow-ups
-        work (issue #26) can drop its Follow-up button right next to it
-        without fighting this container for layout. data-toolbar-group is a
-        stable hook for downstream styling / e2e.
-      */}
-      <div className="flex items-center gap-2" data-toolbar-group="assignment-row">
-        <AssignButton
-          threadId={threadId}
-          mailboxId={mailboxId}
-          currentUserId={currentUserId}
-          initialAssignment={initialAssignment}
-        />
-      </div>
-      <div className="flex items-center gap-1" data-toolbar-group="thread-actions">
-        {error && <span className="text-xs text-red-600">{error}</span>}
+      <AssignButton
+        threadId={threadId}
+        mailboxId={mailboxId}
+        currentUserId={currentUserId}
+        initialAssignment={initialAssignment}
+      />
+      <div className="flex items-center" data-toolbar-group="thread-actions">
+        {error && <span className="px-1 text-xs text-red-600">{error}</span>}
         {isDeletePending ? (
-          <span className="text-xs text-neutral-500 italic">Deleting…</span>
+          <span className="px-2 text-xs text-neutral-500">Deleting…</span>
         ) : (
           <>
+            <button
+              type="button"
+              data-action="archive"
+              onClick={archive}
+              disabled={anyPending}
+              aria-label={archived ? "Move to inbox" : "Archive"}
+              title={archived ? "Move to inbox" : "Archive"}
+              className={ICON_BTN}
+            >
+              {archived ? (
+                <ArchiveRestore size={20} strokeWidth={1.75} />
+              ) : (
+                <Archive size={20} strokeWidth={1.75} />
+              )}
+            </button>
             <button
               type="button"
               data-action="star"
@@ -436,24 +461,33 @@ export default function ThreadActions({
               aria-pressed={starred}
               aria-label={starred ? "Unstar" : "Star"}
               title={starred ? "Unstar" : "Star"}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border text-sm disabled:opacity-50 ${
-                starred
-                  ? "border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-yellow-500"
-                  : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-              }`}
+              className={ICON_BTN}
             >
-              {starred ? "★" : "☆"}
+              <Star
+                size={20}
+                strokeWidth={1.75}
+                className={starred ? "fill-amber-400 text-amber-400" : ""}
+              />
             </button>
             <button
               type="button"
-              data-action="archive"
-              onClick={archive}
-              disabled={anyPending}
-              aria-label={archived ? "Unarchive" : "Archive"}
-              title={archived ? "Unarchive" : "Archive"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
+              data-action="follow-up"
+              onClick={toggleFollowUp}
+              disabled={isFollowUpPending || anyPending}
+              aria-pressed={followUpEnabled}
+              aria-label={followUpEnabled ? "Follow-up on" : "Follow-up off"}
+              title={
+                followUpEnabled
+                  ? `Follow up after ${formatCadence(followUpMinutes ?? DEFAULT_FOLLOWUP_MINUTES)} without a reply`
+                  : "Remind me if nobody replies"
+              }
+              className={`${ICON_BTN} ${followUpEnabled ? "text-[var(--color-brand)]" : ""}`}
             >
-              <ArchiveGlyph filled={archived} />
+              {followUpEnabled ? (
+                <BellRing size={20} strokeWidth={1.75} />
+              ) : (
+                <Bell size={20} strokeWidth={1.75} />
+              )}
             </button>
             <div ref={moreMenuRef} className="relative">
               <button
@@ -465,18 +499,30 @@ export default function ThreadActions({
                 aria-expanded={moreMenuOpen}
                 aria-label="More thread actions"
                 title="More"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
+                className={ICON_BTN}
               >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-                  <path d="M8 4a1.25 1.25 0 1 0 0-2.5A1.25 1.25 0 0 0 8 4Zm0 5.25A1.25 1.25 0 1 0 8 6.75a1.25 1.25 0 0 0 0 2.5Zm0 5.25A1.25 1.25 0 1 0 8 12a1.25 1.25 0 0 0 0 2.5Z" />
-                </svg>
+                <EllipsisVertical size={20} strokeWidth={1.75} />
               </button>
               {moreMenuOpen && (
                 <div
                   role="menu"
                   aria-label="Thread actions"
-                  className="absolute right-0 top-full mt-1 z-30 w-48 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg"
+                  className="absolute right-0 top-full mt-1 z-30 w-56 overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 py-1 shadow-xl"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-action="mark-unread"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      markUnread();
+                    }}
+                    disabled={isUnreadPending || anyPending}
+                    className={menuItem}
+                  >
+                    <Mail size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    Mark unread
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -486,9 +532,14 @@ export default function ThreadActions({
                       togglePin();
                     }}
                     disabled={isPinPending || anyPending}
-                    className="block w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:bg-neutral-100 dark:focus:bg-neutral-900 focus:outline-none disabled:opacity-50"
+                    className={menuItem}
                   >
-                    {pinned ? "📌 Unpin" : "Pin to top"}
+                    {pinned ? (
+                      <PinOff size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    ) : (
+                      <Pin size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    )}
+                    {pinned ? "Unpin" : "Pin to top"}
                   </button>
                   <button
                     type="button"
@@ -499,24 +550,31 @@ export default function ThreadActions({
                       toggleMute();
                     }}
                     disabled={isMutePending || anyPending}
-                    className="block w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:bg-neutral-100 dark:focus:bg-neutral-900 focus:outline-none disabled:opacity-50"
+                    className={menuItem}
                   >
+                    {muted ? (
+                      <Volume2 size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    ) : (
+                      <VolumeOff size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    )}
                     {muted ? "Unmute" : "Mute thread"}
                   </button>
                   <button
                     type="button"
                     role="menuitem"
-                    data-action="mark-unread"
+                    data-action="follow-up-cadence"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      markUnread();
+                      seedFollowUpDraft(followUpMinutes);
+                      setFollowUpPopoverOpen(true);
                     }}
-                    disabled={isUnreadPending || anyPending}
-                    className="block w-full text-left px-3 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900 focus:bg-neutral-100 dark:focus:bg-neutral-900 focus:outline-none disabled:opacity-50"
+                    disabled={isFollowUpPending || anyPending}
+                    className={menuItem}
                   >
-                    Mark unread
+                    <Clock size={17} strokeWidth={1.75} className="text-neutral-500" />
+                    Follow-up timing…
                   </button>
-                  <div className="border-t border-neutral-200 dark:border-neutral-800" />
+                  <div className="my-1 border-t border-neutral-200 dark:border-neutral-800" />
                   <button
                     type="button"
                     role="menuitem"
@@ -526,118 +584,57 @@ export default function ThreadActions({
                       deleteThread();
                     }}
                     disabled={anyPending}
-                    className="block w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 focus:bg-red-50 dark:focus:bg-red-950/30 focus:outline-none disabled:opacity-50"
+                    className={`${menuItem} text-red-600 dark:text-red-400`}
                   >
+                    <Trash2 size={17} strokeWidth={1.75} />
                     Delete
                   </button>
+                </div>
+              )}
+              {followUpPopoverOpen && (
+                <div
+                  ref={followUpPopoverRef}
+                  role="dialog"
+                  aria-label="Follow-up timing"
+                  className="absolute right-0 top-full mt-1 z-30 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-xl p-4"
+                >
+                  <label className="block text-sm font-medium mb-2">
+                    Remind me if nobody replies within
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      value={followUpDraftValue}
+                      onChange={e => setFollowUpDraftValue(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter") submitFollowUpCadence();
+                      }}
+                      className="h-10 w-20 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 text-sm"
+                    />
+                    <select
+                      value={followUpDraftUnit}
+                      onChange={e => setFollowUpDraftUnit(e.target.value as CadenceUnit)}
+                      className="h-10 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 text-sm"
+                    >
+                      <option value="minutes">minutes</option>
+                      <option value="hours">hours</option>
+                      <option value="days">days</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={submitFollowUpCadence}
+                      className="ml-auto h-10 rounded-full bg-[var(--color-brand)] px-4 text-sm font-medium text-white hover:brightness-95"
+                    >
+                      Save
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           </>
         )}
       </div>
-      {/* Follow-up (issue #26). Own toolbar group so the parallel
-          shared-mailbox-assignment work merging into ThreadActions doesn't
-          collide with the main button row above. */}
-      {!isDeletePending && (
-        <div
-          data-toolbar-group="follow-up"
-          className="flex items-center gap-1"
-        >
-          <div className="relative inline-flex" ref={followUpPopoverRef}>
-            <button
-              type="button"
-              data-action="follow-up"
-              onClick={toggleFollowUp}
-              disabled={isFollowUpPending || anyPending}
-              aria-pressed={followUpEnabled}
-              aria-label={followUpEnabled ? "Follow-up on" : "Follow-up off"}
-              title={
-                followUpEnabled
-                  ? `Follow-up on — due ${formatCadence(followUpMinutes ?? DEFAULT_FOLLOWUP_MINUTES)}`
-                  : "Follow-up off — turn on to get reminded when waiting on a reply"
-              }
-              className={`inline-flex h-8 ${
-                followUpEnabled ? "px-2" : "w-8"
-              } items-center justify-center gap-1 rounded-l-md border text-sm disabled:opacity-50 ${
-                followUpEnabled
-                  ? "border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-[var(--color-brand)]"
-                  : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-              }`}
-            >
-              <BellGlyph filled={followUpEnabled} />
-              {followUpEnabled && (
-                <span className="text-xs tabular-nums">
-                  {formatCadenceShort(followUpMinutes)}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              data-action="follow-up-cadence"
-              onClick={() => {
-                seedFollowUpDraft(followUpMinutes);
-                setFollowUpPopoverOpen(o => !o);
-              }}
-              disabled={isFollowUpPending || anyPending}
-              aria-label="Edit follow-up cadence"
-              aria-expanded={followUpPopoverOpen}
-              title="Change follow-up cadence"
-              className={`inline-flex h-8 w-6 items-center justify-center rounded-r-md border-y border-r text-xs disabled:opacity-50 ${
-                followUpEnabled
-                  ? "border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 text-[var(--color-brand)]"
-                  : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-              }`}
-            >
-              ▾
-            </button>
-            {followUpPopoverOpen && (
-              <div
-                role="dialog"
-                aria-label="Follow-up cadence"
-                className="absolute right-0 top-full mt-1 z-30 w-64 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg p-3"
-              >
-                <label className="block text-xs text-neutral-600 dark:text-neutral-400 mb-1">
-                  Follow up after
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    value={followUpDraftValue}
-                    onChange={e => setFollowUpDraftValue(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === "Enter") submitFollowUpCadence();
-                    }}
-                    className="w-20 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm"
-                  />
-                  <select
-                    value={followUpDraftUnit}
-                    onChange={e => setFollowUpDraftUnit(e.target.value as CadenceUnit)}
-                    className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm"
-                  >
-                    <option value="minutes">minutes</option>
-                    <option value="hours">hours</option>
-                    <option value="days">days</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={submitFollowUpCadence}
-                    className="ml-auto rounded-md bg-[var(--color-brand)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
-                  >
-                    Save
-                  </button>
-                </div>
-                <p className="mt-2 text-[11px] text-neutral-500">
-                  Default {formatCadence(DEFAULT_FOLLOWUP_MINUTES)}. Threads
-                  surface in the Follow-ups view once they pass this
-                  threshold without a reply.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
       {pending?.kind === "archive" && (
         <UndoToast
           key={`archive-${threadId}-${pending.previousArchived}`}
@@ -694,71 +691,6 @@ function formatCadence(minutes: number): string {
   return `${split.value} ${noun}${split.value === 1 ? "" : "s"}`;
 }
 
-// Compact form for the bell-button label ("4d", "6h", "30m"). Stays
-// inside the toolbar's tight horizontal budget.
-function formatCadenceShort(minutes: number | null): string {
-  if (minutes == null) return formatCadenceShort(DEFAULT_FOLLOWUP_MINUTES);
-  const split = splitCadence(minutes);
-  const suffix =
-    split.unit === "days" ? "d" : split.unit === "hours" ? "h" : "m";
-  return `${split.value}${suffix}`;
-}
 
-// Bell glyph for the follow-up button. Filled when active so the on-state
-// reads at a glance even in monochrome.
-function BellGlyph({ filled }: { filled: boolean }) {
-  if (filled) {
-    return (
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-        <path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.379a1 1 0 0 1-.293.707l-1.207 1.207A.75.75 0 0 0 2.53 11.5h10.94a.75.75 0 0 0 .53-1.207l-1.207-1.207A1 1 0 0 1 12.5 8.379V6A4.5 4.5 0 0 0 8 1.5Zm-1.75 11a1.75 1.75 0 0 0 3.5 0h-3.5Z" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M3.75 11.5h8.5l-.94-.94a1 1 0 0 1-.31-.71V6a3.5 3.5 0 1 0-7 0v3.85a1 1 0 0 1-.31.71l-.94.94Z" />
-      <path d="M6.5 12.5a1.5 1.5 0 0 0 3 0" />
-    </svg>
-  );
-}
-
-// Archive glyph — file-with-down-arrow style, matches the same 14×14 box
-// the other toolbar icons use. Filled background reads as "already
-// archived" without needing a label swap.
-function ArchiveGlyph({ filled }: { filled: boolean }) {
-  if (filled) {
-    return (
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-        <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5V5H2V3.5Z" />
-        <path d="M2.5 6h11l-.5 7a1.5 1.5 0 0 1-1.5 1.4H4.5A1.5 1.5 0 0 1 3 13l-.5-7Zm3 2.25a.75.75 0 0 1 1.06 0L7.25 8.94V11.5a.75.75 0 0 0 1.5 0V8.94l.69.69a.75.75 0 1 0 1.06-1.06L8.53 6.72a.75.75 0 0 0-1.06 0L5.5 8.69a.75.75 0 0 0 0 1.06Z" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <rect x="2" y="2.5" width="12" height="3" rx="1" />
-      <path d="M3 5.5v7a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.5v-7" />
-      <path d="M6.5 8.5 8 7l1.5 1.5M8 7v4" />
-    </svg>
-  );
-}
+const ICON_BTN =
+  "grid h-10 w-10 place-items-center rounded-full text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";

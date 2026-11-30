@@ -1,5 +1,6 @@
 "use client";
 
+import { Tag } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
@@ -205,18 +206,16 @@ export default function ApplyLabelButton({ threadId }: { threadId: string }) {
         aria-label="Apply label"
         aria-haspopup="menu"
         aria-expanded={open}
-        className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900"
+        className="grid h-10 w-10 place-items-center rounded-full text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900"
       >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-          <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h4.379a1.5 1.5 0 0 1 1.06.44l5.122 5.12a1.5 1.5 0 0 1 0 2.122l-4.379 4.378a1.5 1.5 0 0 1-2.121 0L2.44 8.94A1.5 1.5 0 0 1 2 7.879V3.5Zm3.25 2.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z" />
-        </svg>
+        <Tag size={20} strokeWidth={1.75} />
       </button>
 
       {open && (
         <div
           ref={popoverRef}
           onKeyDown={onPopoverKey}
-          className="absolute right-0 top-full mt-1 z-30 w-64 max-h-72 overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-lg"
+          className="absolute right-0 top-full mt-1 z-30 w-64 max-h-72 overflow-y-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-xl"
           role="menu"
           aria-label="Apply label"
         >

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { StickyNote } from "lucide-react";
 
 interface NoteShape {
   id: string;
@@ -74,34 +75,26 @@ export default function ThreadNotes({ threadId, currentUserId, initialNotes }: P
   const hasNotes = notes.length > 0;
 
   return (
-    <section
-      aria-label="Internal notes"
-      className="border-b border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-900/15"
-    >
-      <div className="px-4 py-3 sm:px-6">
-        <div className="flex items-center justify-between gap-3">
-          <div className="text-xs font-semibold uppercase tracking-wider text-amber-900 dark:text-amber-300">
-            Internal notes
-            {hasNotes && (
-              <span className="ml-2 font-normal normal-case text-amber-800/70 dark:text-amber-400/80">
-                ({notes.length})
-              </span>
-            )}
-          </div>
+    <section aria-label="Internal notes" className="px-5 pb-3 md:px-8">
+      <div>
+        {!showCompose && (
           <button
             type="button"
-            onClick={() => setShowCompose(o => !o)}
+            onClick={() => setShowCompose(true)}
             disabled={isPending}
-            className="rounded-md border border-amber-300 dark:border-amber-900/60 bg-white dark:bg-neutral-900 px-2.5 py-1 text-xs hover:bg-amber-100 dark:hover:bg-amber-900/30 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md py-1 text-xs font-medium text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 disabled:opacity-50"
           >
-            {showCompose ? "Cancel" : "Add note"}
+            <StickyNote size={14} strokeWidth={1.75} />
+            {hasNotes
+              ? `${notes.length} internal note${notes.length === 1 ? "" : "s"} · Add`
+              : "Add internal note"}
           </button>
-        </div>
+        )}
 
         {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
 
         {hasNotes && (
-          <ul className="mt-3 space-y-2">
+          <ul className="mt-2 space-y-2">
             {notes.map(n => (
               <NoteItem
                 key={n.id}
@@ -115,7 +108,7 @@ export default function ThreadNotes({ threadId, currentUserId, initialNotes }: P
         )}
 
         {showCompose && (
-          <div className="mt-3 rounded-md border border-amber-300 dark:border-amber-900/60 bg-white dark:bg-neutral-900 p-2">
+          <div className="mt-2 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-900/10 p-2">
             <textarea
               value={draft}
               onChange={e => setDraft(e.target.value)}
@@ -123,7 +116,7 @@ export default function ThreadNotes({ threadId, currentUserId, initialNotes }: P
               autoFocus
               placeholder="Internal note — visible to mailbox members only"
               disabled={isPending}
-              className="w-full resize-y rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-2 py-1.5 text-sm focus:outline-none focus:border-amber-400 disabled:opacity-50"
+              className="w-full resize-y rounded-lg border border-transparent bg-transparent px-2 py-1.5 text-sm focus:outline-none disabled:opacity-50"
             />
             <div className="mt-2 flex items-center justify-end gap-2">
               <button
@@ -133,15 +126,15 @@ export default function ThreadNotes({ threadId, currentUserId, initialNotes }: P
                   setShowCompose(false);
                 }}
                 disabled={isPending}
-                className="rounded-md border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-50"
+                className="rounded-full px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900 disabled:opacity-50"
               >
-                Discard
+                Cancel
               </button>
               <button
                 type="button"
                 onClick={submit}
                 disabled={isPending || !draft.trim()}
-                className="rounded-md border border-amber-500 bg-amber-400 text-amber-950 px-3 py-1 text-xs font-medium hover:bg-amber-300 disabled:opacity-50"
+                className="rounded-full bg-amber-400 text-amber-950 px-3.5 py-1.5 text-xs font-medium hover:bg-amber-300 disabled:opacity-50"
               >
                 {isPending ? "Saving…" : "Save note"}
               </button>
@@ -166,16 +159,14 @@ function NoteItem({
 }) {
   const author = note.user_display_name?.trim() || note.user_email || "Unknown";
   return (
-    <li className="rounded-md border border-amber-200 dark:border-amber-900/40 bg-white dark:bg-neutral-900 px-3 py-2">
+    <li className="rounded-xl bg-amber-50 dark:bg-amber-900/15 px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <span
+          <StickyNote
+            size={13}
             aria-label="Internal note"
-            title="Internal note — not sent to the sender"
-            className="shrink-0 rounded-full bg-amber-200 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider"
-          >
-            Note
-          </span>
+            className="shrink-0 text-amber-600 dark:text-amber-400"
+          />
           <span className="truncate text-xs font-medium">{author}</span>
           <span className="shrink-0 text-[11px] text-neutral-500">
             {formatNoteDate(note.created_at)}
