@@ -289,6 +289,25 @@ function ComposeModal({
   // Derived send-target. mailbox_id is what the API requires; alias_id is
   // the optional send-as override. Both come from the chosen identity row.
   const fromMailboxId = fromIdentity?.mailbox_id ?? "";
+
+  // From is picked in two steps: the project (domain), then an address on
+  // that domain. Switching project selects its support@ mailbox when there
+  // is one, since that is the usual sender here, else its first address.
+  const fromDomains = useMemo(
+    () => Array.from(new Set(identities.map(i => i.domain_name))).sort(),
+    [identities],
+  );
+  const identitiesInDomain = useMemo(
+    () => identities.filter(i => i.domain_name === fromIdentity?.domain_name),
+    [identities, fromIdentity?.domain_name],
+  );
+  function selectFromDomain(domain: string) {
+    const inDomain = identities.filter(i => i.domain_name === domain);
+    const pick =
+      inDomain.find(i => i.kind === "mailbox" && i.local_part === "support") ??
+      inDomain[0];
+    if (pick) setSelectedIdentityId(pick.id);
+  }
   const sendAsAliasId = fromIdentity?.kind === "alias" ? fromIdentity.alias_id : null;
 
   // Auto-default identity on reply: if the original was addressed To: or
@@ -832,13 +851,28 @@ function ComposeModal({
       </header>
 
       <div className="px-4 py-2 space-y-2 text-sm">
+        {fromDomains.length > 1 && (
+          <Field label="Project">
+            <select
+              value={fromIdentity?.domain_name ?? ""}
+              onChange={e => selectFromDomain(e.target.value)}
+              className="w-full bg-transparent border-none focus:outline-none"
+            >
+              {fromDomains.map(d => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="From">
           <select
             value={selectedIdentityId}
             onChange={e => setSelectedIdentityId(e.target.value)}
             className="w-full bg-transparent border-none focus:outline-none"
           >
-            {identities.map(i => (
+            {identitiesInDomain.map(i => (
               <option key={i.id} value={i.id}>
                 {i.display_name
                   ? `${i.display_name} <${i.local_part}@${i.domain_name}>`
@@ -882,7 +916,7 @@ function ComposeModal({
         </Field>
       </div>
 
-      <div className="border-t border-neutral-200 dark:border-neutral-800 relative">
+      <div className="flex-1 min-h-0 overflow-y-auto border-t border-neutral-200 dark:border-neutral-800 relative">
         <RichTextEditor
           initialHtml={seedHtml}
           resetKey={seedKey}
@@ -977,7 +1011,7 @@ function ComposeModal({
         </div>
       )}
 
-      <footer className="flex items-center justify-between gap-2 px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
+      <footer className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center gap-3">
           <TemplatePicker onPick={applyTemplate} />
           <input
@@ -1706,6 +1740,10 @@ function ModalShell({
         style={{
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: dragY > 0 ? "none" : "transform 0.2s ease-out",
+          // Full-screen on phones: keep the handle and header clear of the
+          // status bar, and the send bar clear of the home indicator.
+          paddingTop: "env(safe-area-inset-top)",
+          paddingBottom: "env(safe-area-inset-bottom)",
         }}
         className="w-full h-full sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
