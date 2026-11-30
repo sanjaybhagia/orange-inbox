@@ -203,7 +203,7 @@ export default function ThreadView({
       {reply && (
         <div
           className="shrink-0 border-t border-neutral-200/80 dark:border-neutral-800 bg-white/95 dark:bg-neutral-950/95 backdrop-blur px-4 pt-3 md:px-8"
-          style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}
+          style={{ paddingBottom: "max(calc(env(safe-area-inset-bottom) - 8px), 0.75rem)" }}
         >
           {reply}
         </div>

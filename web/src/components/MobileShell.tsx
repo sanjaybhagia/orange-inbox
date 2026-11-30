@@ -123,7 +123,7 @@ export default function MobileShell({ sidebar, topBar, title, scope, list, main 
           <nav
             aria-label="Sections"
             className="md:hidden shrink-0 border-t border-neutral-200/80 dark:border-neutral-800 bg-white/95 dark:bg-neutral-950/95 backdrop-blur"
-            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+            style={{ paddingBottom: "max(calc(env(safe-area-inset-bottom) - 14px), 0px)" }}
           >
             <div className="grid grid-cols-4">
               <Tab href="/inbox/all" label="Inbox" active={isMailTab(scope)} icon={Inbox} />
@@ -142,7 +142,7 @@ export default function MobileShell({ sidebar, topBar, title, scope, list, main 
           onClick={() => compose.open({ preferredScope: scope })}
           aria-label="Compose"
           className="md:hidden fixed right-4 z-30 flex h-14 items-center gap-2 rounded-2xl bg-[var(--color-brand)] pl-4 pr-5 text-[15px] font-medium text-white shadow-lg shadow-black/15 active:scale-[0.97] transition-transform"
-          style={{ bottom: "calc(env(safe-area-inset-bottom) + 72px)" }}
+          style={{ bottom: "calc(max(calc(env(safe-area-inset-bottom) - 14px), 0px) + 72px)" }}
         >
           <SquarePen size={20} strokeWidth={1.9} />
           Compose

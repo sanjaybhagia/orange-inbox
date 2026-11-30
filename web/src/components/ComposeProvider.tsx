@@ -1776,7 +1776,7 @@ function ModalShell({
           // status bar, and the send bar clear of the home indicator.
           paddingTop: "env(safe-area-inset-top)",
           // With the keyboard up the home indicator is hidden behind it.
-          paddingBottom: keyboardUp ? 0 : "env(safe-area-inset-bottom)",
+          paddingBottom: keyboardUp ? 0 : "max(calc(env(safe-area-inset-bottom) - 14px), 0px)",
         }}
         className="w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
