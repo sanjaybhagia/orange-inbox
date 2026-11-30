@@ -1772,13 +1772,12 @@ function ModalShell({
         style={{
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: dragY > 0 ? "none" : "transform 0.2s ease-out",
-          // Full-screen on phones: keep the handle and header clear of the
-          // status bar, and the send bar clear of the home indicator.
-          paddingTop: "env(safe-area-inset-top)",
+          // Full-screen on phones: the send bar stays clear of the home
+          // indicator (pt-top-inset keeps the header clear of the status bar).
           // With the keyboard up the home indicator is hidden behind it.
           paddingBottom: keyboardUp ? 0 : "max(calc(env(safe-area-inset-bottom) - 14px), 0px)",
         }}
-        className="w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
+        className="pt-top-inset sm:pt-0 w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
       >
         <div
           onTouchStart={onTouchStart}

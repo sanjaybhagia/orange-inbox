@@ -102,8 +102,7 @@ export default function ThreadView({
       <div
         role="toolbar"
         aria-label="Thread actions"
-        className="shrink-0 border-b border-neutral-200/80 dark:border-neutral-800"
-        style={{ paddingTop: "env(safe-area-inset-top)" }}
+        className="shrink-0 border-b border-neutral-200/80 dark:border-neutral-800 pt-top-inset"
       >
         <div className="flex h-14 items-center gap-0.5 px-1.5 md:px-3">
           <BackToListButton label="Back to list" />

@@ -64,10 +64,9 @@ export default function MobileShell({ sidebar, topBar, title, scope, list, main 
         {/* Phone app bar */}
         <header
           aria-label="Top bar"
-          className={`md:hidden shrink-0 bg-white/90 dark:bg-neutral-950/90 backdrop-blur ${
+          className={`md:hidden shrink-0 bg-white dark:bg-neutral-950 pt-top-inset ${
             onThread ? "hidden" : ""
           }`}
-          style={{ paddingTop: "env(safe-area-inset-top)" }}
         >
           <div className="flex h-14 items-center gap-1 px-2">
             <button

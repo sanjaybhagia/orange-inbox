@@ -38,6 +38,18 @@
   }
 }
 
+/* Top inset for phone headers. Installed iOS 26+ apps get a system blur that
+   reaches about 40pt below the status bar and can't be turned off, so in the
+   iOS home-screen app (.ios-standalone, set in the root layout) the header
+   content starts below it. A class, not a custom property: the CSS build
+   drops custom properties that use env(). */
+.pt-top-inset {
+  padding-top: env(safe-area-inset-top);
+}
+.ios-standalone .pt-top-inset {
+  padding-top: calc(env(safe-area-inset-top) + 36px);
+}
+
 /* Density presets stamped on <html> by the root layout from the orange-prefs
    cookie. Comfortable is identical to :root (left here for completeness so a
    round-trip from cozy → comfortable resets cleanly). */
