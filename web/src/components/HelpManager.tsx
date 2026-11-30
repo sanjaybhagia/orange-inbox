@@ -10,7 +10,6 @@ export const HELP_SECTIONS: { id: string; label: string }[] = [
   { id: "shortcuts", label: "Keyboard shortcuts" },
   { id: "notifications", label: "Notifications" },
   { id: "domains", label: "Mail domains" },
-  { id: "sharing", label: "Sharing" },
   { id: "compose", label: "Compose" },
   { id: "organizing", label: "Organizing" },
   { id: "search", label: "Search" },
@@ -76,7 +75,6 @@ export default function HelpManager() {
           <div data-help-section><KeyboardShortcutsSection /></div>
           <div data-help-section><NotificationsSection /></div>
           <div data-help-section><DomainsSection /></div>
-          <div data-help-section><SharingSection /></div>
           <div data-help-section><ComposeSection /></div>
           <div data-help-section><OrganizingSection /></div>
           <div data-help-section><SearchSection /></div>
@@ -262,27 +260,6 @@ function DomainsSection() {
         mailboxes (e.g. <code className="px-1 rounded bg-neutral-100 dark:bg-neutral-900">support@</code>,
         {" "}<code className="px-1 rounded bg-neutral-100 dark:bg-neutral-900">billing@</code>) from the sidebar &quot;+&quot; next
         to the domain name.
-      </p>
-    </Section>
-  );
-}
-
-function SharingSection() {
-  return (
-    <Section id="sharing" title="Sharing a mailbox with someone">
-      <p>
-        Admins invite collaborators from
-        <Link className="mx-1 text-[var(--color-brand)] underline" href="/inbox/settings#mailbox-access">Settings → Mailbox access</Link>.
-        Pick a mailbox, enter an email, and choose a role:
-      </p>
-      <ul className="ml-5 list-disc space-y-1">
-        <li><span className="font-medium">Owner</span> — full control, including managing other members.</li>
-        <li><span className="font-medium">Member</span> — read and send.</li>
-        <li><span className="font-medium">Reader</span> — read-only; can&apos;t reply or compose from this mailbox.</li>
-      </ul>
-      <p>
-        Members sign in through Cloudflare Access, so make sure the Access
-        policy on the host application allows their email.
       </p>
     </Section>
   );

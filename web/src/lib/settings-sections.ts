@@ -29,9 +29,7 @@ export function buildSettingsSections({
   return [
     { id: "mail-domains", label: "Mail domains" },
     ...(isAdmin ? [{ id: "mailbox-names", label: "Mailbox names" }] : []),
-    ...(isAdmin ? [{ id: "mailbox-access", label: "Mailbox access" }] : []),
     ...(hasOwnedMailboxes ? [{ id: "signatures", label: "Signatures" }] : []),
-    ...(hasOwnedMailboxes ? [{ id: "vacation", label: "Vacation responder" }] : []),
     { id: "labels", label: "Labels" },
     { id: "rules", label: "Rules" },
     { id: "blocked-senders", label: "Blocked senders" },
