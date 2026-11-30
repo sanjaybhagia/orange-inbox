@@ -58,7 +58,6 @@ export function parseIcs(raw: string): ParsedIcs | null {
   let eventAttendees: IcsValue[] = [];
   let current: Map<string, IcsValue> | null = null;
   let currentAttendees: IcsValue[] = [];
-  let depth = 0; // 0 = top-level, 1 = inside VEVENT (or anything we entered)
 
   for (const line of lines) {
     const parsed = parseLine(line);
@@ -72,11 +71,9 @@ export function parseIcs(raw: string): ParsedIcs | null {
         current = new Map();
         currentAttendees = [];
       }
-      depth += 1;
       continue;
     }
     if (upper === "END") {
-      depth -= 1;
       const block = value.toUpperCase();
       if (block === "VEVENT" && current !== null) {
         if (event === null) {
@@ -89,8 +86,8 @@ export function parseIcs(raw: string): ParsedIcs | null {
       continue;
     }
 
-    // Top-level METHOD lives outside the VEVENT.
-    if (depth === 0 && upper === "METHOD") {
+    // METHOD is a VCALENDAR property, so it sits outside the VEVENT.
+    if (current === null && upper === "METHOD") {
       method = value.toUpperCase().trim() || null;
       continue;
     }
