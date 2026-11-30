@@ -62,6 +62,6 @@
     // trust whichever Authentication-Results header appears first (Cloudflare
     // prepends its own, so that is normally the trusted one). Setting an
     // explicit value is strongly recommended.
-    "TRUSTED_AUTHSERV_ID": ""
+    "TRUSTED_AUTHSERV_ID": "mx.cloudflare.net"
   }
 }
