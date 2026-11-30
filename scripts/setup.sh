@@ -184,6 +184,30 @@ ok "Migrations applied"
 DEPLOY_LOG=$(mktemp)
 trap 'rm -f "$DEPLOY_LOG"' EXIT
 
+# ─── VAPID keypair (Web Push) ───────────────────────────────────────────────
+# The public key ships in web/wrangler.jsonc vars and must match the private
+# key secret, so a new pair is generated before the deploy that publishes it.
+# `secret list` fails when the worker doesn't exist yet, which counts as missing.
+VAPID_PRIV=""
+if (cd "$ROOT/web" && npx --yes wrangler secret list 2>/dev/null) | grep -q VAPID_PRIVATE_KEY; then
+  ok "VAPID_PRIVATE_KEY already set"
+else
+  log "Generating VAPID keypair for Web Push"
+  VAPID_OUTPUT=$(cd "$ROOT/web" && node scripts/generate-vapid.mjs)
+  VAPID_PUB=$(printf '%s\n' "$VAPID_OUTPUT" | grep '^VAPID_PUBLIC_KEY=' | cut -d= -f2)
+  VAPID_PRIV=$(printf '%s\n' "$VAPID_OUTPUT" | grep '^VAPID_PRIVATE_KEY=' | cut -d= -f2)
+  unset VAPID_OUTPUT
+  node - "$ROOT/web/wrangler.jsonc" "$VAPID_PUB" <<'NODE'
+const fs = require('node:fs');
+const [path, pub] = process.argv.slice(2);
+const text = fs.readFileSync(path, 'utf8');
+const field = /("VAPID_PUBLIC_KEY"\s*:\s*")[^"]*(")/;
+if (!field.test(text)) throw new Error('VAPID_PUBLIC_KEY not found in web/wrangler.jsonc');
+fs.writeFileSync(path, text.replace(field, (_, a, b) => a + pub + b));
+NODE
+  ok "Wrote VAPID public key to web/wrangler.jsonc (commit it)"
+fi
+
 # The email Worker's WEB service binding requires the web Worker to exist first.
 log "Deploying web (Next.js build via OpenNext — takes a couple minutes)"
 (cd "$ROOT/web" && npm run deploy) 2>&1 | tee "$DEPLOY_LOG"
@@ -220,21 +244,11 @@ fi
 # ─── VAPID_PRIVATE_KEY (Web Push) ──────────────────────────────────────────
 # Signs the JWT on /api/internal/notify-new-message. Public key + subject
 # live in web/wrangler.jsonc vars. Idempotent — only generates if missing.
-log "Ensuring VAPID_PRIVATE_KEY is set on web worker"
-vapid_exists() {
-  (cd "$ROOT/web" && npx --yes wrangler secret list 2>/dev/null) \
-    | grep -q VAPID_PRIVATE_KEY
-}
-if vapid_exists; then
-  ok "VAPID_PRIVATE_KEY already set"
-else
-  log "Generating VAPID keypair (run \`pnpm vapid\` to print again)"
-  VAPID_OUTPUT=$(cd "$ROOT/web" && node scripts/generate-vapid.mjs)
-  VAPID_PUB=$(printf '%s\n' "$VAPID_OUTPUT" | grep '^VAPID_PUBLIC_KEY=' | cut -d= -f2)
-  VAPID_PRIV=$(printf '%s\n' "$VAPID_OUTPUT" | grep '^VAPID_PRIVATE_KEY=' | cut -d= -f2)
+if [ -n "$VAPID_PRIV" ]; then
+  log "Setting VAPID_PRIVATE_KEY on web worker"
   printf '%s' "$VAPID_PRIV" | (cd "$ROOT/web" && npx --yes wrangler secret put VAPID_PRIVATE_KEY) >/dev/null
-  unset VAPID_PRIV VAPID_OUTPUT
-  ok "Set VAPID_PRIVATE_KEY (private). Public key for wrangler.jsonc vars: $VAPID_PUB"
+  unset VAPID_PRIV
+  ok "Set VAPID_PRIVATE_KEY"
 fi
 
 # ─── post-deploy health check ──────────────────────────────────────────────
