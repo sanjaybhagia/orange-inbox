@@ -1760,7 +1760,7 @@ function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/30 sm:items-end sm:p-6"
+      className="fixed inset-x-0 top-0 h-[var(--app-h)] z-50 flex items-stretch justify-end bg-black/30 sm:items-end sm:p-6"
       // Only follow the visual viewport while the keyboard is up; at rest the
       // sheet simply fills the screen (iOS standalone reports odd viewport
       // heights, and a stretched sheet can never be pushed above the top).

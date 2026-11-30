@@ -100,7 +100,7 @@ export default async function SearchPage(props: Props) {
     : [];
 
   return (
-    <div className="flex flex-col h-dvh bg-white dark:bg-neutral-950">
+    <div className="flex flex-col h-[var(--app-h)] bg-white dark:bg-neutral-950">
       <header
         className="border-b border-neutral-200/80 dark:border-neutral-800"
         style={{ paddingTop: "env(safe-area-inset-top)" }}

@@ -23,9 +23,19 @@
    (issue #35). The defaults match the previous hard-coded `py-3 pr-4`
    spacing; the `[data-density]` rules below tighten them for cozy / compact. */
 :root {
+  /* App height. iOS 26 home-screen apps under-report 100dvh by the status
+     bar height (a dead strip at the bottom); there is no URL bar in
+     standalone, so the large viewport is the real screen. */
+  --app-h: 100dvh;
   --brand: #f97316;
   --row-py: 0.75rem;
   --row-px: 1rem;
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --app-h: 100lvh;
+  }
 }
 
 /* Density presets stamped on <html> by the root layout from the orange-prefs

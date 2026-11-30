@@ -39,7 +39,7 @@ export default function MobileShell({ sidebar, topBar, title, scope, list, main 
   const showCompose = scope !== "settings" && scope !== "help" && scope !== "contacts";
 
   return (
-    <div className="flex h-dvh relative bg-white dark:bg-neutral-950">
+    <div className="flex h-[var(--app-h)] relative bg-white dark:bg-neutral-950">
       {drawerOpen && (
         <div
           className="md:hidden fixed inset-0 z-40 bg-neutral-950/30 backdrop-blur-[2px]"
