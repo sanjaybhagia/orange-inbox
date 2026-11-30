@@ -30,6 +30,7 @@ export interface DraftListItem {
   subject: string | null;
   body: string | null;
   snippet: string | null;
+  reply_to_message_id: string | null;
   updated_at: number;
 }
 
@@ -49,7 +50,7 @@ export async function listDraftsForUser(userId: string): Promise<DraftListItem[]
       `SELECT d.id, d.mailbox_id, dom.name AS domain_name, mb.local_part,
               d.to_json, d.cc_json, d.subject, d.body,
               SUBSTR(COALESCE(d.body, ''), 1, 200) AS snippet,
-              d.updated_at
+              d.reply_to_message_id, d.updated_at
          FROM drafts d
          INNER JOIN mailboxes mb ON mb.id = d.mailbox_id
          INNER JOIN domains dom ON dom.id = mb.domain_id

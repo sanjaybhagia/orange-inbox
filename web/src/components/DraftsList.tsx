@@ -31,6 +31,9 @@ export default function DraftsList({ drafts }: Props) {
               onClick={() =>
                 compose.open({
                   draftId: d.id,
+                  // Keep the reply link so saving doesn't erase it and the
+                  // sent reply threads with the original.
+                  replyToMessageId: d.reply_to_message_id ?? undefined,
                   preferredMailboxId: d.mailbox_id,
                   toAddrs: to,
                   ccAddrs: cc,
