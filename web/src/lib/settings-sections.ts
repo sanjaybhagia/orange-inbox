@@ -27,7 +27,6 @@ export function buildSettingsSections({
   hasAuditAccess,
 }: SettingsSectionFlags): SettingsSection[] {
   return [
-    { id: "profile", label: "Profile" },
     { id: "mail-domains", label: "Mail domains" },
     ...(isAdmin ? [{ id: "mailbox-names", label: "Mailbox names" }] : []),
     ...(isAdmin ? [{ id: "mailbox-access", label: "Mailbox access" }] : []),
@@ -41,8 +40,6 @@ export function buildSettingsSections({
     { id: "sending", label: "Sending" },
     { id: "notifications", label: "Notifications" },
     ...(hasAuditAccess ? [{ id: "audit-log", label: "Audit log" }] : []),
-    { id: "calendar-subscription", label: "Calendar subscription" },
-    { id: "scheduling", label: "Scheduling", href: "/scheduling" },
     { id: "export", label: "Import / Export" },
     ...(isAdmin ? [{ id: "storage", label: "Storage" }] : []),
     { id: "appearance", label: "Appearance" },

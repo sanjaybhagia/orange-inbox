@@ -8,7 +8,6 @@ import ApplyLabelButton from "./ApplyLabelButton";
 import AttachmentPreview from "./AttachmentPreview";
 import Avatar from "./Avatar";
 import BackToListButton from "./BackToListButton";
-import CalendarEventCard from "./CalendarEventCard";
 import ExecutableAttachment from "./ExecutableAttachment";
 import MessageThread, { type MessageSummary } from "./MessageThread";
 import ReplySplitButton from "./ReplySplitButton";
@@ -16,7 +15,6 @@ import RelativeTime from "./RelativeTime";
 import ThreadActions from "./ThreadActions";
 import ThreadNotes from "./ThreadNotes";
 import ThreadSummary from "./ThreadSummary";
-import AddToCalendarButton from "./AddToCalendarButton";
 import MessageHtmlFrame from "./MessageHtmlFrame";
 import MessageMenu from "./MessageMenu";
 import UnsubscribeButton from "./UnsubscribeButton";
@@ -155,7 +153,6 @@ export default function ThreadView({
             }
           />
           <ApplyLabelButton threadId={thread.id} />
-          <AddToCalendarButton threadId={thread.id} subject={subject} />
           {lastInbound && thread.user_role !== "reader" && (() => {
             const originalTo = parseAddrs(lastInbound.to_json).map(a => a.addr);
             const originalCc = lastInbound.cc_json
@@ -235,7 +232,6 @@ export default function ThreadView({
           full: (
             <MessageBlock
               m={m}
-              threadId={thread.id}
               isVip={vipAddrs.has(m.from_addr.trim().toLowerCase())}
               contacts={contacts}
             />
@@ -276,12 +272,10 @@ function summarizeMessage(m: ThreadMessage, vipAddrs: Set<string>): MessageSumma
 
 function MessageBlock({
   m,
-  threadId,
   isVip,
   contacts,
 }: {
   m: ThreadMessage;
-  threadId: string;
   isVip: boolean;
   contacts: ContactsLookup;
 }) {
@@ -396,14 +390,6 @@ function MessageBlock({
           replyToAddr={showReplyToWarn ? m.reply_to_addr : null}
           lookalike={lookalike}
           senderDomain={senderDomain}
-        />
-      )}
-
-      {m.calendar_event && (
-        <CalendarEventCard
-          event={m.calendar_event}
-          threadId={threadId}
-          messageId={m.id}
         />
       )}
 

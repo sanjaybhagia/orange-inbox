@@ -17,16 +17,15 @@ interface Props {
 }
 
 // Top-of-page search input. Behaviour is context-aware: when the user has
-// the Calendar or Contacts view open, the search filters that view's data
+// the Contacts view open, the search filters that view's data
 // in-place rather than jumping to the mail FTS results page.
 //
 // Mode → destination + placeholder:
 //   mail     → /search?q=<v>[&scope=<mailbox>]
-//   calendar → /inbox/calendar?q=<v>
 //   contacts → /inbox/contacts?q=<v>
 //
-// The mailbox-scope dropdown only appears in mail mode; calendar/contacts
-// don't have a sub-scope concept.
+// The mailbox-scope dropdown only appears in mail mode; contacts doesn't
+// have a sub-scope concept.
 export default function SearchBar({
   defaultQuery = "",
   defaultScope = "all",
@@ -37,12 +36,7 @@ export default function SearchBar({
   // Mode is fixed by the current scope at render time — the user can't
   // switch modes from the search bar, they navigate to the relevant
   // section and the placeholder/destination updates with the route.
-  const mode: "mail" | "calendar" | "contacts" =
-    defaultScope === "calendar"
-      ? "calendar"
-      : defaultScope === "contacts"
-        ? "contacts"
-        : "mail";
+  const mode: "mail" | "contacts" = defaultScope === "contacts" ? "contacts" : "mail";
 
   // Mail-mode mailbox dropdown only. Non-mail modes ignore scope entirely.
   const initialScope = mailboxes.some(m => m.id === defaultScope) ? defaultScope : "all";
@@ -51,21 +45,12 @@ export default function SearchBar({
 
   const resolvedPlaceholder =
     placeholder ??
-    (mode === "calendar"
-      ? "Search calendar"
-      : mode === "contacts"
-        ? "Search contacts"
-        : "Search mail");
+    (mode === "contacts" ? "Search contacts" : "Search mail");
 
   function submit() {
     const q = value.trim();
     const params = new URLSearchParams();
     if (q) params.set("q", q);
-    if (mode === "calendar") {
-      const qs = params.toString();
-      router.push(qs ? `/inbox/calendar?${qs}` : "/inbox/calendar");
-      return;
-    }
     if (mode === "contacts") {
       const qs = params.toString();
       router.push(qs ? `/inbox/contacts?${qs}` : "/inbox/contacts");

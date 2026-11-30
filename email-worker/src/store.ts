@@ -1,11 +1,7 @@
 import { maybeAutoReply } from "./autoresponder";
 import { categorize } from "./categorize";
-import { parseIcs } from "./ics-parse";
 import {
-  getMailDbForNewThread,
-  getMailDbForThread,
   isThreadMuted,
-  registerThreadLocation,
   upsertThreadIndex,
 } from "./mail-db";
 import { isFirstContact } from "./parse";
@@ -29,27 +25,8 @@ export async function storeMessage(
   parsed: ParsedMessage,
   rawBytes: ArrayBuffer,
 ): Promise<StoreResult> {
-  // Resolve which mail DB this message should land in. New threads pick the
-  // emptiest DB under its soft cap (or hard cap in degraded mode); existing
-  // threads route to whichever DB the thread is pinned to.
-  let mailDb: D1Database;
-  let mailDbId: string;
-  if (thread.isNew) {
-    const picked = await getMailDbForNewThread(env);
-    if (!picked) {
-      // Every mail DB is over its hard cap and we have nowhere to put this.
-      // Reject so Cloudflare retries / requeues the inbound — better than
-      // silently dropping it.
-      throw new Error(
-        "all mail DBs are at hard cap; provision an overflow DB before continuing",
-      );
-    }
-    mailDb = picked.db;
-    mailDbId = picked.mailDbId;
-  } else {
-    mailDb = await getMailDbForThread(env, thread.threadId);
-    mailDbId = ""; // not needed for upsertThreadIndex on UPDATE branch
-  }
+  const mailDb = env.DB;
+  const mailDbId = "primary";
 
   // If the user has muted this thread, new replies stay archived and
   // don't increment unread_count. New threads can't be muted.
@@ -238,13 +215,6 @@ export async function storeMessage(
     );
   }
 
-  // Calendar invite (#70). The first text/calendar attachment we can parse
-  // populates message_calendar_events for the inline RSVP card. Wrapped in
-  // try/catch — a malformed .ics must never block ingest of an otherwise
-  // perfectly good message.
-  const calendarParse = buildCalendarInsert(mailDb, messageId, parsed.attachments);
-  if (calendarParse) stmts.push(calendarParse.stmt);
-
   // Bump thread counters on the mail-DB threads row. Source of truth for the
   // listing UI is threads_index in control (upserted just below); this keeps
   // the local thread row consistent so internal joins (next reply lookup,
@@ -263,89 +233,9 @@ export async function storeMessage(
 
   await mailDb.batch(stmts);
 
-  // Calendar CANCEL handling (#77). A METHOD=CANCEL invite marks every
-  // promoted `calendar_events` row for the same ical_uid as cancelled —
-  // cross-user, since a shared mailbox can have many subscribers. Done
-  // against env.DB (control plane) because that's where per-user state
-  // lives. Best-effort: a failure here can't roll back the message, and
-  // worst case the user's calendar still shows the original event until
-  // they clear it manually.
-  //
-  // Security: the UPDATE is additionally scoped by organizer_email.
-  // `calendar_events` is one shared table and the same ical_uid exists as a
-  // separate row per user who promoted the invite; without the organizer
-  // predicate anyone who knows a UID (co-recipients of a real invite do)
-  // could cancel everyone's copy by mailing themselves a forged CANCEL. We
-  // require the CANCEL's ORGANIZER to match the stored organizer_email. A
-  // CANCEL with no parseable ORGANIZER cannot be authenticated against the
-  // stored event, so we skip the update entirely.
-  if (calendarParse && calendarParse.parsedMethod === "CANCEL" && calendarParse.parsedUid) {
-    if (!calendarParse.parsedOrganizer) {
-      console.warn(
-        "calendar CANCEL skipped: no ORGANIZER to authenticate against stored event",
-      );
-    } else {
-      try {
-        await env.DB
-          .prepare(
-            `UPDATE calendar_events
-                SET cancelled = 1, updated_at = unixepoch()
-              WHERE ical_uid = ? AND organizer_email = ?`,
-          )
-          .bind(calendarParse.parsedUid, calendarParse.parsedOrganizer)
-          .run();
-      } catch (err) {
-        console.warn("calendar CANCEL propagate failed", err);
-      }
-    }
-  }
-
-  // Calendar REPLY handling (#81). When an attendee replies to a
-  // self-event invite, the inbound mail carries METHOD=REPLY plus the
-  // ATTENDEE's PARTSTAT. We flip calendar_event_attendees.rsvp_status on
-  // the matching (ical_uid, email) row instead of the user-RSVP path —
-  // the user-RSVP path is for THIS user RSVPing to someone ELSE's invite,
-  // not the other way around. Best-effort: a missing attendee row just
-  // means the REPLY arrived for an event we don't own, which is fine to
-  // silently ignore.
-  if (
-    calendarParse &&
-    calendarParse.parsedMethod === "REPLY" &&
-    calendarParse.parsedUid &&
-    calendarParse.replyAttendee &&
-    calendarParse.replyPartstat
-  ) {
-    try {
-      await env.DB
-        .prepare(
-          `UPDATE calendar_event_attendees
-              SET rsvp_status = ?, responded_at = unixepoch()
-            WHERE email = ?
-              AND event_id IN (
-                SELECT id FROM calendar_events WHERE ical_uid = ? AND source = 'self'
-              )`,
-        )
-        .bind(
-          calendarParse.replyPartstat,
-          calendarParse.replyAttendee,
-          calendarParse.parsedUid,
-        )
-        .run();
-    } catch (err) {
-      console.warn("calendar REPLY routing failed", err);
-    }
-  }
-
   // Control-side bookkeeping. Independent of the mail batch — failures here
   // mean the message is still on disk and visible via the next read; we just
   // log so a sweeper can reconcile.
-  if (thread.isNew) {
-    try {
-      await registerThreadLocation(env, thread.threadId, mailDbId);
-    } catch (err) {
-      console.error("registerThreadLocation failed", err);
-    }
-  }
 
   try {
     await upsertThreadIndex(env, {
@@ -441,84 +331,6 @@ export async function storeMessage(
   ctx.waitUntil(maybeAutoReply(env, recipient.mailboxId, parsed));
 
   return { messageId, threadId: thread.threadId, duplicate: false };
-}
-
-interface CalendarParseResult {
-  stmt: D1PreparedStatement;
-  parsedUid: string | null;
-  parsedMethod: string | null;   // uppercase: REQUEST | CANCEL | REPLY | …
-  // ORGANIZER mailbox (bare email, already lowercased by parseIcs). Used to
-  // scope the cross-user CANCEL UPDATE so an attacker can't cancel events
-  // they don't organise just by knowing the ical_uid. NULL when the .ics
-  // has no parseable ORGANIZER.
-  parsedOrganizer: string | null;
-  // METHOD=REPLY only — surface so the caller can route the rsvp flip
-  // without re-parsing. Both null on REQUEST/CANCEL/PUBLISH.
-  replyAttendee: string | null;
-  replyPartstat: "ACCEPTED" | "TENTATIVE" | "DECLINED" | "NEEDS-ACTION" | null;
-}
-
-// Build the message_calendar_events INSERT for the first text/calendar
-// attachment we can parse, or return null if the message has none / nothing
-// parseable. Decoding is wrapped in try/catch so a hostile/malformed .ics
-// can't poison the ingest pipeline — we'd rather lose the calendar card
-// than the message.
-//
-// Returns the statement plus the parsed METHOD + UID so the caller can act
-// on CANCEL (cross-user UPDATE on the control-DB calendar_events table)
-// without re-decoding the .ics.
-function buildCalendarInsert(
-  mailDb: D1Database,
-  messageId: string,
-  attachments: ParsedMessage["attachments"],
-): CalendarParseResult | null {
-  for (const a of attachments) {
-    const ct = (a.contentType || "").toLowerCase();
-    if (!ct.startsWith("text/calendar")) continue;
-    try {
-      const ics = new TextDecoder().decode(a.bytes);
-      const parsed = parseIcs(ics);
-      if (!parsed) continue;
-      // #89: rrule + tz threaded onto the row so promoteInvitesForThread
-      // can carry recurrence and the originating IANA zone into the per-user
-      // calendar_events table. Both are already on ParsedIcs and may be
-      // NULL (single-shot / floating / UTC-only invites).
-      const stmt = mailDb
-        .prepare(
-          `INSERT INTO message_calendar_events
-             (message_id, starts_at, ends_at, summary, location, organizer, uid, method, raw_ics, rrule, tz)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (message_id) DO NOTHING`,
-        )
-        .bind(
-          messageId,
-          parsed.startsAt,
-          parsed.endsAt,
-          parsed.summary,
-          parsed.location,
-          parsed.organizer,
-          parsed.uid,
-          parsed.method,
-          ics,
-          parsed.rrule,
-          parsed.tz,
-        );
-      return {
-        stmt,
-        parsedUid: parsed.uid,
-        parsedMethod: parsed.method ? parsed.method.toUpperCase() : null,
-        // parseIcs already lowercases the organizer mailbox; keep it as-is so
-        // it lines up with the lowercased calendar_events.organizer_email.
-        parsedOrganizer: parsed.organizer,
-        replyAttendee: parsed.replyAttendee,
-        replyPartstat: parsed.replyPartstat,
-      };
-    } catch (err) {
-      console.warn("ics parse failed", err);
-      continue;
-    }
-  }
-  return null;
 }
 
 // Per-message context for the triage classifier (#3 / #7). All three of

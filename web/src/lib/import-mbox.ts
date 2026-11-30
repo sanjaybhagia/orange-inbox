@@ -19,9 +19,7 @@
 import PostalMime, { type Address, type Attachment } from "postal-mime";
 import {
   getMailDbForNewThread,
-  getMailDbForThread,
   getActiveMailDbs,
-  registerThreadLocation,
   upsertThreadIndex,
 } from "./mail-db";
 import { getDb, getEnv } from "./db";
@@ -260,16 +258,7 @@ async function ingestMessage(
   // Resolve thread first so we know which mail DB to write to.
   const thread = await findOrCreateThread(mailboxId, parsed);
 
-  let mailDb: D1Database;
-  let mailDbId: string;
-  if (thread.isNew) {
-    const picked = await getMailDbForNewThread();
-    mailDb = picked.db;
-    mailDbId = picked.mailDbId;
-  } else {
-    mailDb = await getMailDbForThread(thread.threadId);
-    mailDbId = "";
-  }
+  const { db: mailDb, mailDbId } = getMailDbForNewThread();
 
   // Idempotency check.
   const existing = await mailDb
@@ -377,14 +366,6 @@ async function ingestMessage(
 
   await mailDb.batch(stmts);
 
-  if (thread.isNew) {
-    try {
-      await registerThreadLocation(thread.threadId, mailDbId);
-    } catch {
-      // Non-fatal: a missed location row just means the thread defaults to
-      // 'primary' on resolve, which is still correct in single-DB deploys.
-    }
-  }
 
   try {
     await upsertThreadIndex({

@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { getAssignment } from "@/lib/assignments";
-import { promoteInvitesForThread } from "@/lib/calendar";
 import { getThreadDetail, listVipAddresses } from "@/lib/queries";
 import { listNotes } from "@/lib/thread-notes";
 import { markThreadRead } from "@/lib/threads-mutate";
@@ -55,15 +54,6 @@ export default async function ScopedDetailPage({
   ]);
   if (!detail) notFound();
 
-  // Lazy promote any inbound invites in this thread to the user's
-  // calendar_events (#77). Fire-and-forget — render must not block on the
-  // write, and the function is idempotent so repeat opens are a no-op.
-  // Errors are swallowed; the next open will retry the same INSERT.
-  promoteInvitesForThread(
-    user.id,
-    detail.thread.mailbox_id,
-    detail.messages.map(m => ({ id: m.id, calendar_event: m.calendar_event })),
-  ).catch(err => console.warn("promoteInvitesForThread", err));
   return (
     <>
       {wasUnread && <MarkReadRefresh />}

@@ -370,39 +370,6 @@ export interface AttachmentRow {
   is_executable: number;
 }
 
-// Calendar invite (#70). Populated for messages that arrived with a
-// parseable text/calendar attachment — the email-worker drops the parsed
-// VEVENT into message_calendar_events at ingest, the reader LEFT JOINs it
-// back here so ThreadView can render an inline RSVP card without a second
-// round-trip.
-//
-// #77 adds per-user state on top: once the user has opened the thread we
-// promote the invite into `calendar_events` (control DB) and surface the
-// caller's rsvp_status + cancelled flag + the per-user event id alongside
-// the mail-DB parse. The reader uses these to render an RSVP pill (so
-// page reload doesn't re-prompt) and a "Cancelled" badge.
-export interface CalendarEvent {
-  starts_at: number;          // unix seconds
-  ends_at: number | null;
-  summary: string | null;
-  location: string | null;
-  organizer: string | null;
-  uid: string | null;
-  method: string | null;
-  // #89: parsed RRULE + originating TZID lifted at ingest. Threaded through
-  // promoteInvitesForThread so calendar_events gets the same values and
-  // recurring inbound invites render every occurrence in-window.
-  // NULL on single-shot / floating / UTC-only invites.
-  rrule: string | null;
-  tz: string | null;
-  // Per-user state (NULL until the user opens the thread once, then
-  // promoted lazily). When NULL the reader falls back to the v1 stateless
-  // behaviour — Accept/Tentative/Decline buttons.
-  rsvp_status: "NEEDS-ACTION" | "ACCEPTED" | "TENTATIVE" | "DECLINED" | null;
-  cancelled: number;          // 1 when a METHOD=CANCEL has arrived for this UID
-  event_id: string | null;    // control-DB calendar_events.id, NULL pre-promotion
-}
-
 export interface ThreadMessage {
   id: string;
   message_id_header: string;
@@ -438,10 +405,6 @@ export interface ThreadMessage {
   list_unsub_one_click: number;
   unsubscribed_at: number | null;
   attachments: AttachmentRow[];
-  // 0026: parsed VEVENT from a text/calendar attachment, if any. NULL when
-  // the message had no .ics, the .ics was unparseable, or the attachment
-  // didn't carry a DTSTART. Drives the inline calendar card + RSVP buttons.
-  calendar_event: CalendarEvent | null;
   // 0033: opt-in read receipt. Non-null on outbound messages where the
   // sender enabled "Track opens" in the composer. The reader uses
   // read_count + last_opened_at to render the "Read N times · last {when}"
@@ -484,32 +447,17 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
   const [head, mailDb] = await Promise.all([headQuery, getMailDbForThread(threadId)]);
   if (!head) return null;
 
-  // Mail-DB row shape — sent_by_user_id stays here; we resolve it to email +
-  // display_name via a follow-up control-DB lookup since users live there.
-  // Calendar fields come from a LEFT JOIN against message_calendar_events
-  // and are repacked into the nested `calendar_event` shape below. The
-  // per-user state (rsvp_status, cancelled, event_id from calendar_events
-  // in the CONTROL DB) is layered on after this fetch — the mail DB and
-  // control DB are independent D1 instances so we can't join across them.
+  // sent_by_user_id is resolved to email + display_name with a follow-up
+  // users lookup below.
   type RawMessageRow = Omit<
     ThreadMessage,
     | "attachments"
     | "sent_by_email"
     | "sent_by_display_name"
-    | "calendar_event"
     | "read_count"
     | "last_opened_at"
   > & {
     sent_by_user_id: string | null;
-    cal_starts_at: number | null;
-    cal_ends_at: number | null;
-    cal_summary: string | null;
-    cal_location: string | null;
-    cal_organizer: string | null;
-    cal_uid: string | null;
-    cal_method: string | null;
-    cal_rrule: string | null;
-    cal_tz: string | null;
   };
 
   // Messages and attachments only need the thread id, so fetch both at once.
@@ -520,18 +468,8 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
               m.html_r2_key, m.read, m.starred, m.sent_by_user_id,
               m.auth_results, m.first_contact, m.reply_to_addr,
               m.list_unsub_url, m.list_unsub_mailto, m.list_unsub_one_click,
-              m.unsubscribed_at, m.tracking_token,
-              ce.starts_at AS cal_starts_at,
-              ce.ends_at   AS cal_ends_at,
-              ce.summary   AS cal_summary,
-              ce.location  AS cal_location,
-              ce.organizer AS cal_organizer,
-              ce.uid       AS cal_uid,
-              ce.method    AS cal_method,
-              ce.rrule     AS cal_rrule,
-              ce.tz        AS cal_tz
+              m.unsubscribed_at, m.tracking_token
          FROM messages m
-         LEFT JOIN message_calendar_events ce ON ce.message_id = m.id
         WHERE m.thread_id = ?
         ORDER BY m.date ASC`,
     )
@@ -563,7 +501,7 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     new Set(messageRows.map(m => m.sent_by_user_id).filter((x): x is string => !!x)),
   );
   const senderMap = new Map<string, { email: string | null; display_name: string | null }>();
-  // The sender, calendar-state and read-receipt lookups below each depend
+  // The sender and read-receipt lookups below each depend
   // only on messageRows, so they run concurrently and are awaited together.
   const senderLookup = (async () => {
     if (senderIds.length > 0) {
@@ -586,53 +524,6 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     if (list) list.push(a);
     else attachmentsByMessage.set(a.message_id, [a]);
   }
-
-  // Per-user calendar state (#77). For each message that carries an invite
-  // with a UID, pull the caller's matching calendar_events row from the
-  // control DB so the reader can render the RSVP pill / Cancelled badge
-  // without a second round-trip on the client. Skips messages with no UID
-  // — those can't be matched and stay stateless (the v1 RSVP-via-reply
-  // path is unaffected).
-  const uids = Array.from(
-    new Set(
-      messageRows
-        .map(m => m.cal_uid)
-        .filter((u): u is string => !!u),
-    ),
-  );
-  const stateByUid = new Map<
-    string,
-    {
-      rsvp_status: CalendarEvent["rsvp_status"];
-      cancelled: number;
-      event_id: string;
-    }
-  >();
-  const stateLookup = (async () => {
-    if (uids.length > 0) {
-      const placeholders = uids.map(() => "?").join(",");
-      const { results: stateRows } = await getDb()
-        .prepare(
-          `SELECT id, ical_uid, rsvp_status, cancelled
-             FROM calendar_events
-            WHERE user_id = ? AND ical_uid IN (${placeholders})`,
-        )
-        .bind(userId, ...uids)
-        .all<{
-          id: string;
-          ical_uid: string;
-          rsvp_status: CalendarEvent["rsvp_status"];
-          cancelled: number;
-        }>();
-      for (const r of stateRows ?? []) {
-        stateByUid.set(r.ical_uid, {
-          rsvp_status: r.rsvp_status,
-          cancelled: r.cancelled,
-          event_id: r.id,
-        });
-      }
-    }
-  })();
 
   // Read-receipt counts (#69). Outbound messages with a tracking_token get a
   // (count, last_opened_at) lookup from the control DB so the reader can
@@ -662,45 +553,18 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
       }
     }
   })();
-  await Promise.all([senderLookup, stateLookup, statsLookup]);
+  await Promise.all([senderLookup, statsLookup]);
 
   const messages: ThreadMessage[] = messageRows.map(m => {
     const sender = m.sent_by_user_id ? senderMap.get(m.sent_by_user_id) ?? null : null;
-    const {
-      sent_by_user_id: _drop,
-      cal_starts_at, cal_ends_at, cal_summary, cal_location,
-      cal_organizer, cal_uid, cal_method, cal_rrule, cal_tz,
-      ...rest
-    } = m;
+    const { sent_by_user_id: _drop, ...rest } = m;
     void _drop;
     const stats = readStatsByMessageId.get(m.id);
-    // The LEFT JOIN nulls every cal_* field for messages without a row in
-    // message_calendar_events. cal_starts_at is NOT NULL in the table, so
-    // a non-null value there is the unambiguous "we have an event" signal.
-    const state = cal_uid ? stateByUid.get(cal_uid) ?? null : null;
-    const calendar_event: CalendarEvent | null =
-      cal_starts_at != null
-        ? {
-            starts_at: cal_starts_at,
-            ends_at: cal_ends_at,
-            summary: cal_summary,
-            location: cal_location,
-            organizer: cal_organizer,
-            uid: cal_uid,
-            method: cal_method,
-            rrule: cal_rrule,
-            tz: cal_tz,
-            rsvp_status: state?.rsvp_status ?? null,
-            cancelled: state?.cancelled ?? 0,
-            event_id: state?.event_id ?? null,
-          }
-        : null;
     return {
       ...rest,
       sent_by_email: sender?.email ?? null,
       sent_by_display_name: sender?.display_name ?? null,
       attachments: attachmentsByMessage.get(m.id) ?? [],
-      calendar_event,
       read_count: stats?.count ?? 0,
       last_opened_at: stats?.last ?? null,
     };

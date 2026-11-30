@@ -3,7 +3,7 @@ import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
 const nextConfig: NextConfig = {
   experimental: {
-    // Client Router Cache tuning. These bottom-nav routes (Calendar, Contacts,
+    // Client Router Cache tuning. These bottom-nav routes (Contacts,
     // Settings, Help) and the mailbox views are all dynamically rendered —
     // they read the auth cookie — so the App Router can't fully prefetch them
     // and, with the default `dynamic: 0`, every single click re-runs the
@@ -11,8 +11,8 @@ const nextConfig: NextConfig = {
     // That's why navigation felt slow/flaky rather than "cached and instant."
     //
     // Giving `dynamic` a non-zero window lets a just-visited segment be reused
-    // from the client cache on re-navigation (e.g. flipping Calendar → Mail →
-    // Calendar) without another server round-trip. 30s matches Next's own
+    // from the client cache on re-navigation (e.g. flipping Contacts → Mail →
+    // Contacts) without another server round-trip. 30s matches Next's own
     // pre-15 default — long enough to make back-and-forth instant, short
     // enough that the inbox list doesn't show meaningfully stale mail.
     staleTimes: {

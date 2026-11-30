@@ -9,8 +9,7 @@ export type EmptyStateVariant =
   | "inbox_zero"
   | "drafts"
   | "contacts"
-  | "search"
-  | "calendar";
+  | "search";
 
 interface Props {
   variant: EmptyStateVariant;
@@ -105,10 +104,6 @@ const DEFAULT_COPY: Record<EmptyStateVariant, { title: string; body: string }> =
     title: "No matches",
     body: "Try different keywords or check your filters.",
   },
-  calendar: {
-    title: "No events",
-    body: "Event invites in your mail will show up here once you accept them.",
-  },
 };
 
 // Each illustration is a small line-art glyph. We intentionally keep them
@@ -186,16 +181,6 @@ function Illustration({ variant }: { variant: EmptyStateVariant }) {
           <rect x="10" y="10" width="44" height="44" rx="6" />
           <circle cx="32" cy="26" r="6" />
           <path d="M20 46c2-6 7-9 12-9s10 3 12 9" />
-        </svg>
-      );
-    case "calendar":
-      // Wall-calendar with a small dot for "an event".
-      return (
-        <svg {...common}>
-          <rect x="10" y="14" width="44" height="38" rx="3" />
-          <path d="M10 24h44" />
-          <path d="M20 10v8M44 10v8" />
-          <circle cx="32" cy="38" r="2" fill="currentColor" />
         </svg>
       );
   }

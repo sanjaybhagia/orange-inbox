@@ -12,7 +12,6 @@ export const HELP_SECTIONS: { id: string; label: string }[] = [
   { id: "domains", label: "Mail domains" },
   { id: "sharing", label: "Sharing" },
   { id: "compose", label: "Compose" },
-  { id: "scheduling", label: "Scheduling" },
   { id: "organizing", label: "Organizing" },
   { id: "board", label: "Board view" },
   { id: "search", label: "Search" },
@@ -80,7 +79,6 @@ export default function HelpManager() {
           <div data-help-section><DomainsSection /></div>
           <div data-help-section><SharingSection /></div>
           <div data-help-section><ComposeSection /></div>
-          <div data-help-section><SchedulingSection /></div>
           <div data-help-section><OrganizingSection /></div>
           <div data-help-section><BoardSection /></div>
           <div data-help-section><SearchSection /></div>
@@ -175,7 +173,6 @@ function KeyboardShortcutsSection() {
             <ShortcutRow keys={["l"]} desc="Apply label" />
             <ShortcutRow keys={["r"]} desc="Reply" />
             <ShortcutRow keys={["c"]} desc="Compose" />
-            <ShortcutRow keys={["t"]} desc="Add to calendar" />
             <ShortcutRow keys={["?"]} desc="Show this section" />
           </ul>
         </div>
@@ -187,21 +184,6 @@ function KeyboardShortcutsSection() {
             <ShortcutRow keys={["x"]} desc="Select / deselect conversation" />
             <ShortcutRow keys={["a"]} desc="Select all" />
             <ShortcutRow keys={["Esc"]} desc="Clear selection" />
-          </ul>
-        </div>
-        <div className="sm:col-span-2">
-          <h3 className="mt-2 mb-1 text-xs uppercase tracking-wider text-neutral-500">
-            Calendar
-          </h3>
-          <ul className="space-y-1">
-            <ShortcutRow keys={["d"]} desc="Day view" />
-            <ShortcutRow keys={["w"]} desc="Week view" />
-            <ShortcutRow keys={["m"]} desc="Month view" />
-            <ShortcutRow keys={["a"]} desc="Agenda (list) view" />
-            <ShortcutRow keys={["t"]} desc="Jump to today" />
-            <ShortcutRow keys={["j"]} desc="Next day / week / month" />
-            <ShortcutRow keys={["k"]} desc="Previous day / week / month" />
-            <ShortcutRow keys={["c"]} desc="New event" />
           </ul>
         </div>
       </div>
@@ -346,56 +328,6 @@ function ComposeSection() {
           Find them in the sidebar under <Link className="text-[var(--color-brand)] underline" href="/inbox/drafts">Drafts</Link>.
         </li>
       </ul>
-    </Section>
-  );
-}
-
-function SchedulingSection() {
-  return (
-    <Section id="scheduling" title="Scheduling — booking links">
-      <p>
-        Booking links let people pick a time with you without the email
-        back-and-forth: a public page shows your open slots and writes the
-        confirmed meeting straight to your calendar. Manage them at
-        <Link className="mx-1 text-[var(--color-brand)] underline" href="/scheduling">Scheduling</Link>
-        — also linked from
-        <Link className="mx-1 text-[var(--color-brand)] underline" href="/inbox/settings#scheduling">Settings → Scheduling</Link>.
-      </p>
-
-      <div>
-        <div className="font-medium text-neutral-900 dark:text-neutral-100 mb-1">
-          Create a booking link
-        </div>
-        <ol className="space-y-1">
-          <Step>
-            Open <Link className="text-[var(--color-brand)] underline" href="/scheduling">Scheduling</Link> and
-            click <span className="font-medium">New booking link</span>.
-          </Step>
-          <Step>Give it a name and a meeting length, and choose which calendars feed availability — confirmed bookings are written there too.</Step>
-          <Step>Set the booking window (how far ahead people can book), then save.</Step>
-        </ol>
-      </div>
-
-      <div>
-        <div className="font-medium text-neutral-900 dark:text-neutral-100 mb-1">
-          Share it
-        </div>
-        <p>
-          Every link has a public address like
-          <code className="mx-1 px-1 rounded bg-neutral-100 dark:bg-neutral-900">/p/book/your-slug</code>.
-          In the Scheduling list, click that path to copy the full URL, or
-          click <span className="font-medium">Open</span> to preview the
-          booking page. Anyone with the URL can book — no sign-in needed.
-        </p>
-      </div>
-
-      <p className="text-neutral-500 text-xs">
-        Availability uses your built-in calendars by default. If the
-        deployment has Google Calendar enabled, you can connect it under
-        <span className="font-medium"> Connected calendars</span> on the
-        Scheduling page to also block out Google events and add a Meet link
-        to every booking.
-      </p>
     </Section>
   );
 }

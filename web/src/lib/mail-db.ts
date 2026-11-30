@@ -1,20 +1,11 @@
-import { getDb, getEnv } from "./db";
+import { getDb } from "./db";
 
-// Mail-DB resolver. Single-DB deploys never call into anything beyond
-// `getControlDb()`/`getMailDbForNewThread()` returning the primary D1, but
-// every mail-plane query goes through this layer so adding overflow DBs
-// later is purely an operational change.
-//
-// Routing rules:
-//   - Replies / continued threads: same DB as the parent message.
-//     thread_locations is consulted; missing rows default to 'primary' so
-//     single-DB installs never write there.
-//   - New threads: pick an `active=1` mail DB with capacity (max_bytes IS
-//     NULL or byte_estimate < max_bytes), preferring the most-empty one to
-//     spread load. The picked DB is recorded in thread_locations so every
-//     subsequent reply on that thread routes back to it.
+// Mail lives in the single D1 database bound as `DB`. Upstream supports
+// spreading threads across overflow databases; this fork runs one database,
+// so these helpers return the primary binding without a lookup. They keep
+// upstream's names so upstream changes still merge cleanly.
 
-export interface MailDbRow {
+interface MailDbRow {
   id: string;
   binding_name: string;
   display_name: string | null;
@@ -24,151 +15,23 @@ export interface MailDbRow {
   active: number;
 }
 
-export function getControlDb(): D1Database {
+export const PRIMARY_MAIL_DB_ID = "primary";
+
+export function getMailDbForThread(threadId: string): D1Database {
+  void threadId;
   return getDb();
 }
 
-export async function getMailDbForThread(threadId: string): Promise<D1Database> {
-  const row = await getDb()
-    .prepare("SELECT mail_db_id FROM thread_locations WHERE thread_id = ?")
-    .bind(threadId)
-    .first<{ mail_db_id: string }>();
-  return resolveMailDbById(row?.mail_db_id ?? "primary");
+export function getMailDbForNewThread(): { db: D1Database; mailDbId: string } {
+  return { db: getDb(), mailDbId: PRIMARY_MAIL_DB_ID };
 }
 
-export async function getMailDbForNewThread(): Promise<{ db: D1Database; mailDbId: string }> {
-  const row = await pickActiveMailDb();
-  if (!row) {
-    throw new MailDbError(
-      "no_active_db",
-      "No mail DB has capacity. Provision an overflow DB or raise max_bytes.",
-    );
-  }
-  return { db: resolveMailDbById(row.id), mailDbId: row.id };
+export function getActiveMailDbs(): { id: string; db: D1Database }[] {
+  return [{ id: PRIMARY_MAIL_DB_ID, db: getDb() }];
 }
 
-// Used by search and any other "ask every DB" path. Excludes inactive ones —
-// inactive means "no new threads" but reads still go through getMailDbForThread,
-// so they're never excluded from per-thread lookups.
-export async function getActiveMailDbs(): Promise<{ id: string; db: D1Database }[]> {
-  const { results } = await getDb()
-    .prepare("SELECT id, binding_name FROM mail_dbs WHERE active = 1")
-    .all<{ id: string; binding_name: string }>();
-  const out: { id: string; db: D1Database }[] = [];
-  for (const r of results ?? []) {
-    out.push({ id: r.id, db: resolveBinding(r.binding_name) });
-  }
-  return out;
-}
-
-// All registered mail DBs regardless of active flag. Used by admin UI and
-// the "search even sealed-but-still-readable DBs" code path (which we
-// currently treat the same as active for read purposes).
-export async function getAllMailDbs(): Promise<{ id: string; db: D1Database; binding_name: string }[]> {
-  const { results } = await getDb()
-    .prepare("SELECT id, binding_name FROM mail_dbs ORDER BY created_at")
-    .all<{ id: string; binding_name: string }>();
-  return (results ?? []).map(r => ({
-    id: r.id,
-    binding_name: r.binding_name,
-    db: resolveBinding(r.binding_name),
-  }));
-}
-
-// Records the location of a freshly-created thread. Only writes a row when
-// the thread isn't on 'primary' — that way single-DB deploys keep
-// thread_locations empty and the resolver's default kicks in.
-export async function registerThreadLocation(threadId: string, mailDbId: string): Promise<void> {
-  if (mailDbId === "primary") return;
-  await getDb()
-    .prepare(
-      "INSERT INTO thread_locations (thread_id, mail_db_id) VALUES (?, ?) ON CONFLICT (thread_id) DO NOTHING",
-    )
-    .bind(threadId, mailDbId)
-    .run();
-}
-
-// Internal: ID lookup with a small per-request cache so a hot mail-list
-// request doesn't re-fetch the row N times.
-const idCache = new Map<string, MailDbRow>();
-
-async function loadMailDb(id: string): Promise<MailDbRow> {
-  const cached = idCache.get(id);
-  if (cached) return cached;
-  const row = await getDb()
-    .prepare(
-      "SELECT id, binding_name, display_name, soft_max_bytes, hard_max_bytes, byte_estimate, active FROM mail_dbs WHERE id = ?",
-    )
-    .bind(id)
-    .first<MailDbRow>();
-  if (!row) {
-    throw new MailDbError(
-      "unknown_db",
-      `mail_db_id '${id}' is not registered. Check the mail_dbs table.`,
-    );
-  }
-  idCache.set(id, row);
-  return row;
-}
-
-function resolveMailDbById(id: string): D1Database {
-  // Resolve via cache when populated; otherwise fall back to a synchronous
-  // 'primary' shortcut. Any non-primary id forces an async lookup, which
-  // means callers that hit a non-primary thread for the first time pay a
-  // single SELECT — fine.
-  if (id === "primary") return getEnv().DB as unknown as D1Database;
-  const cached = idCache.get(id);
-  if (cached) return resolveBinding(cached.binding_name);
-  // Async load — kick it off and return a placeholder is not viable; instead
-  // we ask callers to use the async helpers. This branch is the "we already
-  // fetched the row" optimisation; cold paths go through the explicit
-  // async getMailDbForThread / getMailDbForNewThread helpers above.
-  throw new MailDbError(
-    "uncached_db",
-    `mail_db_id '${id}' resolved synchronously without a prior load. Use getMailDbForThread.`,
-  );
-}
-
-function resolveBinding(bindingName: string): D1Database {
-  const env = getEnv() as unknown as Record<string, unknown>;
-  const binding = env[bindingName];
-  if (!binding) {
-    throw new MailDbError(
-      "missing_binding",
-      `wrangler binding env.${bindingName} is not configured. ` +
-        `Add it to wrangler.jsonc and redeploy before registering this mail DB.`,
-    );
-  }
-  return binding as D1Database;
-}
-
-async function pickActiveMailDb(): Promise<MailDbRow | null> {
-  // Prefer the emptiest DB still under its soft cap. If every DB is over its
-  // soft cap, fall back to the emptiest DB still under its hard cap so we
-  // keep accepting mail (the user's "we should keep receiving emails"
-  // requirement). Only when EVERY DB is over its hard cap do we return null
-  // and force the caller to surface an outage.
-  const sql = (capCol: "soft_max_bytes" | "hard_max_bytes") => `
-    SELECT id, binding_name, display_name, soft_max_bytes, hard_max_bytes,
-           byte_estimate, active
-      FROM mail_dbs
-     WHERE active = 1
-       AND (${capCol} IS NULL OR byte_estimate < ${capCol})
-     ORDER BY byte_estimate ASC
-     LIMIT 1
-  `;
-
-  const underSoft = await getDb().prepare(sql("soft_max_bytes")).first<MailDbRow>();
-  if (underSoft) {
-    idCache.set(underSoft.id, underSoft);
-    return underSoft;
-  }
-  const underHard = await getDb().prepare(sql("hard_max_bytes")).first<MailDbRow>();
-  if (underHard) {
-    idCache.set(underHard.id, underHard);
-    return underHard;
-  }
-  return null;
+export function getAllMailDbs(): { id: string; db: D1Database; binding_name: string }[] {
+  return [{ id: PRIMARY_MAIL_DB_ID, db: getDb(), binding_name: "DB" }];
 }
 
 // Storage stats for the UI capacity bar. Returns one row per registered DB
@@ -229,15 +92,6 @@ function stateFor(r: MailDbRow): "ok" | "warning" | "soft_full" | "hard_full" {
   if (r.soft_max_bytes != null && r.byte_estimate >= r.soft_max_bytes) return "soft_full";
   if (r.soft_max_bytes != null && r.byte_estimate >= r.soft_max_bytes * 0.8) return "warning";
   return "ok";
-}
-
-// Throws if a write to `mailDbId` would push past its hard cap. Used by
-// reply-write paths to decide whether to write into the thread's pinned DB
-// or divert to an overflow DB.
-export async function isMailDbHardFull(mailDbId: string): Promise<boolean> {
-  const row = await loadMailDb(mailDbId);
-  if (row.hard_max_bytes == null) return false;
-  return row.byte_estimate >= row.hard_max_bytes;
 }
 
 // Upserts a thread row in `threads_index` (control DB). Called by both the
@@ -303,10 +157,4 @@ export async function upsertThreadIndex(p: ThreadIndexUpsert): Promise<void> {
       p.unreadDelta,
     )
     .run();
-}
-
-export class MailDbError extends Error {
-  constructor(public code: string, message: string) {
-    super(message);
-  }
 }

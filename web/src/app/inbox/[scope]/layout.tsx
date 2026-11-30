@@ -34,7 +34,6 @@ import Sidebar from "@/components/Sidebar";
 import ThreadList from "@/components/ThreadList";
 import AutoArchiveDigest from "@/components/AutoArchiveDigest";
 import TriageDeck from "@/components/TriageDeck";
-import EventComposerProvider from "@/components/EventComposerProvider";
 import DraftsList from "@/components/DraftsList";
 import ComposeProvider from "@/components/ComposeProvider";
 import { DismissedThreadsProvider } from "@/components/DismissedThreadsProvider";
@@ -47,9 +46,7 @@ import AppBadgeSync from "@/components/AppBadgeSync";
 import KeyboardShortcuts from "@/components/KeyboardShortcuts";
 import CommandPaletteShortcut from "@/components/CommandPaletteShortcut";
 import KanbanViewToggle from "@/components/KanbanViewToggle";
-import { CalendarUIProvider } from "@/components/CalendarUIContext";
 import { ContactsUIProvider } from "@/components/ContactsUIContext";
-import CalendarSidebarBody from "@/components/sidebar/CalendarSidebarBody";
 import ContactsSidebarBody from "@/components/sidebar/ContactsSidebarBody";
 import SettingsSidebarBody from "@/components/sidebar/SettingsSidebarBody";
 import HelpSidebarBody from "@/components/sidebar/HelpSidebarBody";
@@ -131,7 +128,6 @@ export default async function InboxLayout({
     "help",
     "storage",
     "aliases",
-    "calendar",
     "scheduled",
     // Follow-ups (issue #26): threads the user opted into follow-up that
     // have passed the per-thread day threshold without a reply. Listing
@@ -192,7 +188,6 @@ export default async function InboxLayout({
     effectiveScope === "help" ||
     effectiveScope === "storage" ||
     effectiveScope === "aliases" ||
-    effectiveScope === "calendar" ||
     effectiveScope === "scheduled" ||
     isLayoutScope ||
     isBoardView;
@@ -311,7 +306,6 @@ export default async function InboxLayout({
     effectiveScope !== "storage" &&
     effectiveScope !== "subscriptions" &&
     effectiveScope !== "aliases" &&
-    effectiveScope !== "calendar" &&
     effectiveScope !== "scheduled"
   ) {
     return (
@@ -375,13 +369,12 @@ export default async function InboxLayout({
     domain_name: mb.domain_name,
   }));
 
-  // Context-aware drawer (#TBD): /inbox/calendar, /inbox/contacts, and
+  // Context-aware drawer (#TBD): /inbox/contacts and
   // /inbox/settings render their section controls inside the global
   // Sidebar's `sectionBody` slot instead of as in-page chrome. The
   // mail-nav block (All inboxes / Mailboxes / Layouts / Smart
   // Mailboxes) is hidden while one of these is active; the bottom
   // utility row stays so users can still jump between sections.
-  const calendarMode = effectiveScope === "calendar";
   const contactsMode = effectiveScope === "contacts";
   const settingsMode = effectiveScope === "settings";
   const helpMode = effectiveScope === "help";
@@ -399,9 +392,7 @@ export default async function InboxLayout({
         hasAuditAccess: identities.some(i => i.kind === "mailbox"),
       })
     : null;
-  const sectionBody: React.ReactNode = calendarMode ? (
-    <CalendarSidebarBody />
-  ) : contactsMode ? (
+  const sectionBody: React.ReactNode = contactsMode ? (
     <ContactsSidebarBody />
   ) : settingsMode && settingsSections ? (
     <SettingsSidebarBody sections={settingsSections} />
@@ -452,15 +443,8 @@ export default async function InboxLayout({
         <KeyboardShortcuts />
         <CommandPaletteShortcut />
         <TriageDeck />
-        <EventComposerProvider>
         <SectionDrawerWrap
-          mode={
-            calendarMode
-              ? "calendar"
-              : contactsMode
-                ? "contacts"
-                : "none"
-          }
+          mode={contactsMode ? "contacts" : "none"}
           contactsIdentities={mailboxIdentities}
           initialContactsMailbox={initialContactsMailbox}
         >
@@ -485,7 +469,6 @@ export default async function InboxLayout({
             main={children}
           />
         </SectionDrawerWrap>
-        </EventComposerProvider>
         </DismissedThreadsProvider>
       </ComposeProvider>
     </ToastProvider>
@@ -493,7 +476,7 @@ export default async function InboxLayout({
 }
 
 // Conditionally wraps the layout body in the section's UI context
-// provider. Calendar and Contacts both have a drawer body that needs
+// provider. Contacts has a drawer body that needs
 // to share state with the page body — the provider hosts that. Settings
 // doesn't need one (its drawer is purely scroll-anchor based).
 function SectionDrawerWrap({
@@ -502,12 +485,11 @@ function SectionDrawerWrap({
   initialContactsMailbox,
   children,
 }: {
-  mode: "calendar" | "contacts" | "none";
+  mode: "contacts" | "none";
   contactsIdentities: Awaited<ReturnType<typeof listIdentities>>;
   initialContactsMailbox: string;
   children: React.ReactNode;
 }) {
-  if (mode === "calendar") return <CalendarUIProvider>{children}</CalendarUIProvider>;
   if (mode === "contacts") {
     return (
       <ContactsUIProvider
