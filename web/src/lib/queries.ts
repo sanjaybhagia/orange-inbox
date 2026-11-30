@@ -462,7 +462,9 @@ export interface ThreadMessage {
 // messages — happens in the control DB after the message rows come back,
 // rather than as a JOIN, since users live in control and messages don't.
 export async function getThreadDetail(userId: string, threadId: string): Promise<ThreadDetail | null> {
-  const head = await getDb()
+  // The access check (head) and the mail-DB lookup are independent, so they
+  // run together; no message data is read until head confirms access.
+  const headQuery = getDb()
     .prepare(
       `SELECT ti.thread_id AS id, ti.subject_normalized, ti.last_message_at,
               ti.message_count, ti.unread_count, ti.starred, ti.archived,
@@ -479,9 +481,8 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     )
     .bind(threadId, userId)
     .first<ThreadDetail["thread"]>();
+  const [head, mailDb] = await Promise.all([headQuery, getMailDbForThread(threadId)]);
   if (!head) return null;
-
-  const mailDb = await getMailDbForThread(threadId);
 
   // Mail-DB row shape — sent_by_user_id stays here; we resolve it to email +
   // display_name via a follow-up control-DB lookup since users live there.
@@ -511,7 +512,8 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     cal_tz: string | null;
   };
 
-  const { results } = await mailDb
+  // Messages and attachments only need the thread id, so fetch both at once.
+  const messagesQuery = mailDb
     .prepare(
       `SELECT m.id, m.message_id_header, m.direction, m.from_addr, m.from_name,
               m.to_json, m.cc_json, m.subject, m.date, m.snippet, m.text_body,
@@ -535,31 +537,9 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     )
     .bind(threadId)
     .all<RawMessageRow>();
-
-  const messageRows = results ?? [];
-
-  // Resolve sent_by_user_id → email/display_name via the control DB. Done
-  // with a single `WHERE id IN (...)` query rather than N+1.
-  const senderIds = Array.from(
-    new Set(messageRows.map(m => m.sent_by_user_id).filter((x): x is string => !!x)),
-  );
-  const senderMap = new Map<string, { email: string | null; display_name: string | null }>();
-  if (senderIds.length > 0) {
-    const placeholders = senderIds.map(() => "?").join(",");
-    const { results: userRows } = await getDb()
-      .prepare(
-        `SELECT id, email, display_name FROM users WHERE id IN (${placeholders})`,
-      )
-      .bind(...senderIds)
-      .all<{ id: string; email: string | null; display_name: string | null }>();
-    for (const u of userRows ?? []) {
-      senderMap.set(u.id, { email: u.email, display_name: u.display_name });
-    }
-  }
-
   // One round-trip for all attachments in the thread; bucket by message_id.
   // Avoids an N+1 across messages without joining/duplicating message columns.
-  const { results: attachmentRows } = await mailDb
+  const attachmentsQuery = mailDb
     .prepare(
       `SELECT a.id, a.message_id, a.filename, a.content_type, a.size, a.inline_cid,
               a.is_executable
@@ -570,6 +550,35 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     )
     .bind(threadId)
     .all<AttachmentRow>();
+  const [{ results }, { results: attachmentRows }] = await Promise.all([
+    messagesQuery,
+    attachmentsQuery,
+  ]);
+
+  const messageRows = results ?? [];
+
+  // Resolve sent_by_user_id → email/display_name via the control DB. Done
+  // with a single `WHERE id IN (...)` query rather than N+1.
+  const senderIds = Array.from(
+    new Set(messageRows.map(m => m.sent_by_user_id).filter((x): x is string => !!x)),
+  );
+  const senderMap = new Map<string, { email: string | null; display_name: string | null }>();
+  // The sender, calendar-state and read-receipt lookups below each depend
+  // only on messageRows, so they run concurrently and are awaited together.
+  const senderLookup = (async () => {
+    if (senderIds.length > 0) {
+      const placeholders = senderIds.map(() => "?").join(",");
+      const { results: userRows } = await getDb()
+        .prepare(
+          `SELECT id, email, display_name FROM users WHERE id IN (${placeholders})`,
+        )
+        .bind(...senderIds)
+        .all<{ id: string; email: string | null; display_name: string | null }>();
+      for (const u of userRows ?? []) {
+        senderMap.set(u.id, { email: u.email, display_name: u.display_name });
+      }
+    }
+  })();
 
   const attachmentsByMessage = new Map<string, AttachmentRow[]>();
   for (const a of attachmentRows ?? []) {
@@ -599,29 +608,31 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
       event_id: string;
     }
   >();
-  if (uids.length > 0) {
-    const placeholders = uids.map(() => "?").join(",");
-    const { results: stateRows } = await getDb()
-      .prepare(
-        `SELECT id, ical_uid, rsvp_status, cancelled
-           FROM calendar_events
-          WHERE user_id = ? AND ical_uid IN (${placeholders})`,
-      )
-      .bind(userId, ...uids)
-      .all<{
-        id: string;
-        ical_uid: string;
-        rsvp_status: CalendarEvent["rsvp_status"];
-        cancelled: number;
-      }>();
-    for (const r of stateRows ?? []) {
-      stateByUid.set(r.ical_uid, {
-        rsvp_status: r.rsvp_status,
-        cancelled: r.cancelled,
-        event_id: r.id,
-      });
+  const stateLookup = (async () => {
+    if (uids.length > 0) {
+      const placeholders = uids.map(() => "?").join(",");
+      const { results: stateRows } = await getDb()
+        .prepare(
+          `SELECT id, ical_uid, rsvp_status, cancelled
+             FROM calendar_events
+            WHERE user_id = ? AND ical_uid IN (${placeholders})`,
+        )
+        .bind(userId, ...uids)
+        .all<{
+          id: string;
+          ical_uid: string;
+          rsvp_status: CalendarEvent["rsvp_status"];
+          cancelled: number;
+        }>();
+      for (const r of stateRows ?? []) {
+        stateByUid.set(r.ical_uid, {
+          rsvp_status: r.rsvp_status,
+          cancelled: r.cancelled,
+          event_id: r.id,
+        });
+      }
     }
-  }
+  })();
 
   // Read-receipt counts (#69). Outbound messages with a tracking_token get a
   // (count, last_opened_at) lookup from the control DB so the reader can
@@ -634,21 +645,24 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     string,
     { count: number; last: number | null }
   >();
-  if (trackedMessageIds.length > 0) {
-    const placeholders = trackedMessageIds.map(() => "?").join(",");
-    const { results: statRows } = await getDb()
-      .prepare(
-        `SELECT message_id, COUNT(*) AS count, MAX(opened_at) AS last
-           FROM message_read_events
-          WHERE message_id IN (${placeholders})
-          GROUP BY message_id`,
-      )
-      .bind(...trackedMessageIds)
-      .all<{ message_id: string; count: number; last: number | null }>();
-    for (const s of statRows ?? []) {
-      readStatsByMessageId.set(s.message_id, { count: s.count, last: s.last });
+  const statsLookup = (async () => {
+    if (trackedMessageIds.length > 0) {
+      const placeholders = trackedMessageIds.map(() => "?").join(",");
+      const { results: statRows } = await getDb()
+        .prepare(
+          `SELECT message_id, COUNT(*) AS count, MAX(opened_at) AS last
+             FROM message_read_events
+            WHERE message_id IN (${placeholders})
+            GROUP BY message_id`,
+        )
+        .bind(...trackedMessageIds)
+        .all<{ message_id: string; count: number; last: number | null }>();
+      for (const s of statRows ?? []) {
+        readStatsByMessageId.set(s.message_id, { count: s.count, last: s.last });
+      }
     }
-  }
+  })();
+  await Promise.all([senderLookup, stateLookup, statsLookup]);
 
   const messages: ThreadMessage[] = messageRows.map(m => {
     const sender = m.sent_by_user_id ? senderMap.get(m.sent_by_user_id) ?? null : null;

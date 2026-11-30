@@ -24,31 +24,40 @@ export async function userCanAccessThread(userId: string, threadId: string): Pro
 // unread_count. Per-message read flags live in the thread's mail DB; the
 // thread-level counter is on threads_index in control. Both are updated.
 // Idempotent — calling on an already-read thread is a no-op.
-export async function markThreadRead(userId: string, threadId: string): Promise<void> {
-  if (!(await userCanAccessThread(userId, threadId))) return;
+// Returns whether the thread had unread mail, so callers can refresh counts
+// without reading unread_count first (and racing this update).
+export async function markThreadRead(userId: string, threadId: string): Promise<boolean> {
+  // Access check (which also yields the mailbox for the audit row) and the
+  // mail-DB lookup are independent; then both updates and the audit insert
+  // run together. Two round trips instead of five.
+  const [access, mailDb] = await Promise.all([
+    getDb()
+      .prepare(
+        `SELECT ti.mailbox_id
+           FROM threads_index ti
+           INNER JOIN user_mailbox_access uma ON uma.mailbox_id = ti.mailbox_id
+          WHERE ti.thread_id = ? AND uma.user_id = ?
+          LIMIT 1`,
+      )
+      .bind(threadId, userId)
+      .first<{ mailbox_id: string }>(),
+    getMailDbForThread(threadId),
+  ]);
+  if (!access) return false;
 
-  const controlDb = getDb();
-  const mailDb = await getMailDbForThread(threadId);
-  await Promise.all([
+  const [, indexUpdate] = await Promise.all([
     mailDb
       .prepare("UPDATE messages SET read = 1 WHERE thread_id = ? AND read = 0")
       .bind(threadId)
       .run(),
-    controlDb
-      .prepare("UPDATE threads_index SET unread_count = 0 WHERE thread_id = ?")
+    getDb()
+      .prepare("UPDATE threads_index SET unread_count = 0 WHERE thread_id = ? AND unread_count > 0")
       .bind(threadId)
       .run(),
+    // logAudit never throws.
+    logAudit({ userId, mailboxId: access.mailbox_id, threadId, action: "read" }),
   ]);
-
-  // Audit: never throw. mailboxIdForThread already swallows errors.
-  try {
-    const mailboxId = await mailboxIdForThread(threadId);
-    if (mailboxId) {
-      await logAudit({ userId, mailboxId, threadId, action: "read" });
-    }
-  } catch (err) {
-    console.error("audit markThreadRead failed", err);
-  }
+  return (indexUpdate.meta?.changes ?? 0) > 0;
 }
 
 // Toggle the muted flag on a thread. Muted threads are hidden from the

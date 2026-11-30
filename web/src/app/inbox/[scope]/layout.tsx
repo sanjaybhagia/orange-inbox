@@ -217,7 +217,7 @@ export default async function InboxLayout({
   // than ThreadList.
   const showResolvedAssignments = isAssigned && assignmentStatus === "resolved";
 
-  const [threads, drafts, resolvedAssignments] = await Promise.all([
+  const [threads, drafts, resolvedAssignments, autoArchivedDigestCount] = await Promise.all([
     isDrafts || isFullPage
       ? Promise.resolve([])
       : isFollowups
@@ -297,6 +297,11 @@ export default async function InboxLayout({
     showResolvedAssignments
       ? listAssignedToUserResolved(user.id)
       : Promise.resolve([]),
+    // Auto-archive digest (0055). Only meaningful on the unified inbox and
+    // only for users who opted in. 24h window. Fetched alongside the list.
+    effectiveScope === "all" && prefs.auto_archive_marketing
+      ? countRecentAutoArchived(user.id, 24 * 60 * 60)
+      : Promise.resolve(0),
   ]);
 
   if (
@@ -405,12 +410,6 @@ export default async function InboxLayout({
   ) : null;
   const initialContactsMailbox = readMailboxParamFromHeaders(headerStore);
 
-  // Auto-archive digest (0055). Only meaningful on the unified inbox and only
-  // for users who opted in — skip the extra count query otherwise. 24h window.
-  const autoArchivedDigestCount =
-    effectiveScope === "all" && prefs.auto_archive_marketing
-      ? await countRecentAutoArchived(user.id, 24 * 60 * 60)
-      : 0;
 
   const listContent = isFullPage ? null : (
     <>

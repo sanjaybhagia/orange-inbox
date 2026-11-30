@@ -41,7 +41,9 @@ export default async function ScopedDetailPage({
     );
   }
 
-  const [detail, vipAddrs, contacts, assignment, notes] = await Promise.all([
+  // Marking read runs alongside the load; it reports whether the thread was
+  // unread, which drives the sidebar refresh below.
+  const [detail, vipAddrs, contacts, assignment, notes, wasUnread] = await Promise.all([
     getThreadDetail(user.id, threadId),
     listVipAddresses(user.id),
     getContactsLookup(user.id),
@@ -49,15 +51,9 @@ export default async function ScopedDetailPage({
     // reader hydrates with the right state on first paint (no client flash).
     getAssignment(threadId),
     listNotes(threadId),
+    markThreadRead(user.id, threadId),
   ]);
   if (!detail) notFound();
-  // Capture the pre-mutation unread state — used below to trigger a
-  // router.refresh() in the client so the inbox layout (sidebar badges,
-  // thread-list row weight) re-fetches with fresh counts.
-  const wasUnread = detail.thread.unread_count > 0;
-  // Side-effect during render is fine here: this page is dynamic, the
-  // mutation is idempotent, and it's auth-gated inside markThreadRead.
-  await markThreadRead(user.id, threadId);
 
   // Lazy promote any inbound invites in this thread to the user's
   // calendar_events (#77). Fire-and-forget — render must not block on the
