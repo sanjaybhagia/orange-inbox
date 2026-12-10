@@ -262,16 +262,16 @@ export async function storeMessage(
     }
   }
 
-  // If a terminal rule fired (archive/delete), the thread row is either
-  // archived or gone — neither case wants a push notification. Detect by
-  // re-reading threads_index; missing or archived = suppress.
+  // If a terminal rule fired (archive/delete), the thread row is archived or
+  // trashed — neither case wants a push notification. Detect by re-reading
+  // threads_index; missing, archived, or trashed = suppress.
   let suppressPush = suppress;
   if (ruleApplied && !suppressPush) {
     const post = await env.DB
-      .prepare("SELECT archived FROM threads_index WHERE thread_id = ?")
+      .prepare("SELECT archived, deleted_at FROM threads_index WHERE thread_id = ?")
       .bind(thread.threadId)
-      .first<{ archived: number }>();
-    if (!post || post.archived === 1) suppressPush = true;
+      .first<{ archived: number; deleted_at: number | null }>();
+    if (!post || post.archived === 1 || post.deleted_at != null) suppressPush = true;
   }
 
   // Fire-and-forget Web Push fan-out via the web worker. Wrapped in

@@ -45,7 +45,7 @@ const ACTION_TYPES: { value: DraftAction["type"]; label: string }[] = [
   { value: "apply_label", label: "Apply label" },
   { value: "mark_as_read", label: "Mark as read" },
   { value: "archive", label: "Archive" },
-  { value: "delete", label: "Delete (hard)" },
+  { value: "delete", label: "Move to Trash" },
 ];
 
 export default function RulesEditor({ identities, labels }: Props) {
@@ -285,7 +285,7 @@ function RuleSummary({
     }
     if (a.type === "mark_as_read") return "mark as read";
     if (a.type === "archive") return "archive";
-    if (a.type === "delete") return "delete";
+    if (a.type === "delete") return "move to Trash";
     return "";
   }).filter(Boolean);
 

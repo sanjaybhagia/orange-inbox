@@ -125,8 +125,8 @@ async function applyActions(
       await archive(env, ctx);
       terminal = true;
     } else if (action.type === "delete") {
-      await hardDelete(env, ctx);
-      // Once the thread is gone there's nothing left to act on.
+      await trash(env, ctx);
+      // Nothing else applies to a trashed thread.
       return true;
     }
   }
@@ -195,135 +195,20 @@ async function archive(env: Env, ctx: EvalContext): Promise<void> {
     .run();
 }
 
-// Hard delete this single message (NOT the whole thread) plus the R2
-// objects it owns. The thread row stays put — other messages may share it,
-// and rule evaluation only ever fires on the brand-new inbound, so this is
-// the only candidate for removal.
-//
-// If the thread becomes empty as a result we tear it down too, mirroring the
-// thread-DELETE route.
-async function hardDelete(env: Env, ctx: EvalContext): Promise<void> {
-  // Materialise R2 keys for tombstoning (cross-DB INSERT...SELECT isn't
-  // allowed in D1 — same trick the thread-DELETE route uses).
-  const [rawRow, htmlRow, attachmentRows] = await Promise.all([
-    ctx.mailDb
-      .prepare("SELECT raw_r2_key FROM messages WHERE id = ?")
-      .bind(ctx.messageId)
-      .first<{ raw_r2_key: string }>(),
-    ctx.mailDb
-      .prepare(
-        "SELECT html_r2_key FROM messages WHERE id = ? AND html_r2_key IS NOT NULL",
-      )
-      .bind(ctx.messageId)
-      .first<{ html_r2_key: string }>(),
-    ctx.mailDb
-      .prepare("SELECT r2_key FROM attachments WHERE message_id = ?")
-      .bind(ctx.messageId)
-      .all<{ r2_key: string }>(),
-  ]);
-
-  const tombstones: D1PreparedStatement[] = [];
-  if (rawRow?.raw_r2_key) {
-    tombstones.push(
-      env.DB
-        .prepare("INSERT INTO r2_tombstones (bucket, r2_key) VALUES ('RAW_MAIL', ?)")
-        .bind(rawRow.raw_r2_key),
-    );
-  }
-  if (htmlRow?.html_r2_key) {
-    tombstones.push(
-      env.DB
-        .prepare("INSERT INTO r2_tombstones (bucket, r2_key) VALUES ('RAW_MAIL', ?)")
-        .bind(htmlRow.html_r2_key),
-    );
-  }
-  for (const r of attachmentRows.results ?? []) {
-    tombstones.push(
-      env.DB
-        .prepare("INSERT INTO r2_tombstones (bucket, r2_key) VALUES ('ATTACHMENTS', ?)")
-        .bind(r.r2_key),
-    );
-  }
-
-  // Delete the message row in the mail DB (cascades attachments,
-  // message_labels). Then check if the thread now has zero messages and
-  // tear down the thread + control-DB satellites if so.
-  await ctx.mailDb.prepare("DELETE FROM messages WHERE id = ?").bind(ctx.messageId).run();
-
-  const remaining = await ctx.mailDb
-    .prepare("SELECT COUNT(*) AS n FROM messages WHERE thread_id = ?")
+// Move the thread to Trash, like Delete in the app. Recoverable from the
+// Trash view until the cron purges it 30 days later. Marked read so trashed
+// mail doesn't count as unread.
+async function trash(env: Env, ctx: EvalContext): Promise<void> {
+  await env.DB
+    .prepare(
+      "UPDATE threads_index SET deleted_at = unixepoch(), unread_count = 0 WHERE thread_id = ?",
+    )
     .bind(ctx.threadId)
-    .first<{ n: number }>();
-  const empty = (remaining?.n ?? 0) === 0;
-
-  if (empty) {
-    await ctx.mailDb.prepare("DELETE FROM threads WHERE id = ?").bind(ctx.threadId).run();
-    await env.DB.batch([
-      ...tombstones,
-      env.DB.prepare("DELETE FROM thread_labels WHERE thread_id = ?").bind(ctx.threadId),
-      env.DB.prepare("DELETE FROM thread_locations WHERE thread_id = ?").bind(ctx.threadId),
-      env.DB.prepare("DELETE FROM threads_index WHERE thread_id = ?").bind(ctx.threadId),
-    ]);
-  } else {
-    // Thread still has older messages — keep the thread row but pull
-    // counters back so the inbox listing stays accurate. Recompute from
-    // the surviving messages instead of decrementing blindly.
-    const stats = await ctx.mailDb
-      .prepare(
-        `SELECT COUNT(*) AS msg_count,
-                SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) AS unread_count,
-                MAX(date) AS last_at
-           FROM messages WHERE thread_id = ?`,
-      )
-      .bind(ctx.threadId)
-      .first<{ msg_count: number; unread_count: number; last_at: number }>();
-    const last = await ctx.mailDb
-      .prepare(
-        `SELECT id, subject, from_addr, from_name, snippet
-           FROM messages WHERE thread_id = ?
-          ORDER BY date DESC LIMIT 1`,
-      )
-      .bind(ctx.threadId)
-      .first<{
-        id: string;
-        subject: string | null;
-        from_addr: string;
-        from_name: string | null;
-        snippet: string | null;
-      }>();
-
-    await ctx.mailDb
-      .prepare(
-        `UPDATE threads
-            SET message_count = ?, unread_count = ?, last_message_at = ?
-          WHERE id = ?`,
-      )
-      .bind(stats?.msg_count ?? 0, stats?.unread_count ?? 0, stats?.last_at ?? 0, ctx.threadId)
-      .run();
-
-    await env.DB.batch([
-      ...tombstones,
-      env.DB
-        .prepare(
-          `UPDATE threads_index
-              SET message_count = ?, unread_count = ?, last_message_at = ?,
-                  last_message_id = ?, last_subject = ?,
-                  last_from_addr = ?, last_from_name = ?, last_snippet = ?
-            WHERE thread_id = ?`,
-        )
-        .bind(
-          stats?.msg_count ?? 0,
-          stats?.unread_count ?? 0,
-          stats?.last_at ?? 0,
-          last?.id ?? null,
-          last?.subject ?? null,
-          last?.from_addr ?? null,
-          last?.from_name ?? null,
-          last?.snippet ?? null,
-          ctx.threadId,
-        ),
-    ]);
-  }
+    .run();
+  await ctx.mailDb
+    .prepare("UPDATE messages SET read = 1 WHERE thread_id = ? AND read = 0")
+    .bind(ctx.threadId)
+    .run();
 }
 
 function parseJson<T>(s: string): T[] {
