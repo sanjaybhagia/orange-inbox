@@ -7,6 +7,7 @@ import {
   BellRing,
   CircleHelp,
   Clock,
+  Send,
   File,
   Inbox,
   LayoutTemplate,
@@ -562,6 +563,13 @@ function MailNavBody({
           label="Aliases"
           active={scope === "aliases"}
           icon={<AtSign size={18} strokeWidth={1.75} />}
+          collapsed={collapsed}
+        />
+        <SpecialLink
+          href="/inbox/sent"
+          label="Sent"
+          active={scope === "sent"}
+          icon={<Send size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
         <SpecialLink

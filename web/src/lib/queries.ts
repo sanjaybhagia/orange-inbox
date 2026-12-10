@@ -153,11 +153,18 @@ export async function listThreads(
     // includeArchived. Used by the /inbox/archived scope so users can browse
     // and restore archived mail.
     archivedOnly?: boolean;
+    // Sent view — threads containing a message sent from this app, archived
+    // or not.
+    sentOnly?: boolean;
   } = {},
 ): Promise<ThreadListItem[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const where = ["uma.user_id = ?"];
-  if (opts.archivedOnly) {
+  if (opts.sentOnly) {
+    where.push(
+      "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ti.thread_id AND m.direction = 'outbound')",
+    );
+  } else if (opts.archivedOnly) {
     where.push("ti.archived = 1");
   } else if (!opts.includeArchived) {
     where.push("ti.archived = 0");

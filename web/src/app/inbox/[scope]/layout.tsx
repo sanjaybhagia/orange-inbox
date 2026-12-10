@@ -105,6 +105,8 @@ export default async function InboxLayout({
     // archived threads. The default inbox listing hides archived, so this
     // scope is the only place to see them on their own.
     "archived",
+    // Sent: threads with a message sent from this app, archived or not.
+    "sent",
   ]);
   // `domain:<id>` is a unified view across every mailbox the user can read on
   // a given domain — picked up below in the listThreads filter.
@@ -122,6 +124,7 @@ export default async function InboxLayout({
   const isSpam = effectiveScope === "spam";
   const isStarred = effectiveScope === "starred";
   const isArchived = effectiveScope === "archived";
+  const isSent = effectiveScope === "sent";
   const isDomainScope = matchedDomain !== null && effectiveScope === scope;
   // Full-page scopes own the main area — no middle column, no thread/draft fetch.
   const isFullPage =
@@ -139,6 +142,7 @@ export default async function InboxLayout({
     isSpam ||
     isStarred ||
     isArchived ||
+    isSent ||
     isFullPage ||
     isDomainScope
       ? undefined
@@ -179,6 +183,8 @@ export default async function InboxLayout({
           // anything the user has previously archived is findable in one
           // place, with includeMuted so muted-and-archived rows surface too.
           listThreads(user.id, { archivedOnly: true, includeMuted: true })
+        : isSent
+        ? listThreads(user.id, { sentOnly: true, includeMuted: true })
         : listThreads(user.id, {
               mailboxId,
               domainId: isDomainScope ? matchedDomain!.id : undefined,
@@ -244,6 +250,8 @@ export default async function InboxLayout({
           ? "Starred"
           : isArchived
           ? "Archived"
+          : isSent
+          ? "Sent"
           : effectiveScope === "all"
           ? "Inbox"
           : PAGE_TITLES[effectiveScope]
