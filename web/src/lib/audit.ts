@@ -15,6 +15,8 @@ export type AuditAction =
   | "archive"
   | "unarchive"
   | "delete"
+  | "trash"
+  | "restore"
   | "label_add"
   | "label_remove"
   | "assign"

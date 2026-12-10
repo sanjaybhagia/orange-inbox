@@ -47,7 +47,7 @@ export async function upsertThreadIndex(env: Env, p: ThreadIndexUpsert): Promise
     p.forceArchived === true
       ? ", archived = 1"
       : p.forceArchived === false
-        ? ", archived = 0"
+        ? ", archived = 0, deleted_at = NULL"
         : "";
   const insertArchived = p.forceArchived === true ? 1 : 0;
   await env.DB

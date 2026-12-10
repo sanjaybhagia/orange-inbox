@@ -15,6 +15,7 @@ import ReplySplitButton from "./ReplySplitButton";
 import RelativeTime from "./RelativeTime";
 import ThreadActions from "./ThreadActions";
 import ThreadNotes from "./ThreadNotes";
+import TrashBanner from "./TrashBanner";
 import MessageHtmlFrame from "./MessageHtmlFrame";
 import MessageMenu from "./MessageMenu";
 
@@ -137,6 +138,8 @@ export default function ThreadView({
           />
         </div>
       </div>
+
+      {thread.deleted_at != null && <TrashBanner threadId={thread.id} deletedAt={thread.deleted_at} />}
 
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
       <header className="px-5 pt-5 pb-3 md:px-8">

@@ -648,7 +648,7 @@ export default function ThreadActions({
       {pending?.kind === "delete" && (
         <UndoToast
           key={`delete-${threadId}`}
-          message="Conversation deleted"
+          message="Moved to Trash"
           delaySeconds={UNDO_WINDOW_SECONDS}
           onUndo={undoDelete}
           onCommit={commitDelete}

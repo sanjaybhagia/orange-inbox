@@ -120,6 +120,7 @@ async function computeUnreadTotals(userIds: string[]): Promise<Map<string, numbe
          LEFT JOIN threads_index ti
            ON ti.mailbox_id = uma.mailbox_id
           AND ti.archived = 0
+          AND ti.deleted_at IS NULL
         WHERE uma.user_id IN (${placeholders})
         GROUP BY uma.user_id`,
     )

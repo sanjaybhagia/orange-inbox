@@ -28,6 +28,8 @@ export async function GET(
 
 interface PatchBody {
   starred?: boolean;
+  // false restores a thread from Trash. Moving to Trash goes through DELETE.
+  trashed?: false;
   archived?: boolean;
   read?: boolean;
   muted?: boolean;
@@ -75,6 +77,9 @@ export async function PATCH(
     if (typeof b.archived === "boolean") {
       indexUpdates.push("archived = ?");
       indexBinds.push(b.archived ? 1 : 0);
+    }
+    if (b.trashed === false) {
+      indexUpdates.push("deleted_at = NULL");
     }
     if (typeof b.read === "boolean") {
       // Marking read zeroes unread_count. Marking unread bumps it to at
@@ -164,6 +169,7 @@ export async function PATCH(
         if (b.read === false) actions.push("mark_unread");
         if (typeof b.muted === "boolean") actions.push(b.muted ? "mute" : "unmute");
         if (typeof b.pinned === "boolean") actions.push(b.pinned ? "pin" : "unpin");
+        if (b.trashed === false) actions.push("restore");
         for (const action of actions) {
           await logAudit({ userId: user.id, mailboxId, threadId: id, action });
         }
@@ -182,12 +188,14 @@ export async function PATCH(
   }
 }
 
-// Hard delete. Tombstones R2 objects, deletes the mail-DB threads row
+// Moves the thread to Trash (sets deleted_at). With ?permanent=1 it hard
+// deletes instead: tombstones R2 objects, deletes the mail-DB threads row
 // (cascades to messages, attachments, message_labels in that DB), and
 // cleans up control-DB satellites: threads_index, thread_locations,
-// thread_labels.
+// thread_labels. The email worker's cron hard deletes trashed threads after
+// 30 days the same way.
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   ctx: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -196,6 +204,24 @@ export async function DELETE(
 
     if (!(await userCanAccessThread(user.id, id))) {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    }
+
+    if (req.nextUrl.searchParams.get("permanent") !== "1") {
+      await getDb()
+        .prepare(
+          "UPDATE threads_index SET deleted_at = unixepoch() WHERE thread_id = ? AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .run();
+      try {
+        const mailboxId = await mailboxIdForThread(id);
+        if (mailboxId) {
+          await logAudit({ userId: user.id, mailboxId, threadId: id, action: "trash" });
+        }
+      } catch (err) {
+        console.error("audit threads trash failed", err);
+      }
+      return NextResponse.json({ ok: true, trashed: true });
     }
 
     // Capture the mailbox before we delete the threads_index row — afterwards

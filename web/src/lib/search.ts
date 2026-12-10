@@ -342,7 +342,8 @@ export async function searchThreads(
       `SELECT thread_id, subject_normalized, last_message_at,
               unread_count, starred
          FROM threads_index
-        WHERE thread_id IN (${tiPlaceholders})`,
+        WHERE thread_id IN (${tiPlaceholders})
+          AND deleted_at IS NULL`,
     )
     .bind(...threadIds)
     .all<{

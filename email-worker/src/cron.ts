@@ -35,6 +35,54 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
   if (minuteOfHour % CAPACITY_REFRESH_EVERY_TICKS === 0) {
     ctx.waitUntil(refreshMailDbCapacity(env));
   }
+  if (minuteOfHour === TRASH_PURGE_MINUTE) {
+    ctx.waitUntil(purgeTrash(env));
+  }
+}
+
+const TRASH_RETENTION_SECONDS = 30 * 86400;
+const TRASH_PURGE_BATCH = 50;
+const TRASH_PURGE_MINUTE = 17;
+
+// Hourly: permanently delete threads that have been in Trash for 30 days.
+// Same teardown as the thread DELETE ?permanent=1 route. Mail and control
+// tables share the one DB, so R2 keys go to r2_tombstones by INSERT…SELECT
+// and the existing tombstone sweeper removes the objects.
+async function purgeTrash(env: Env): Promise<void> {
+  try {
+    const { results } = await env.DB
+      .prepare(
+        `SELECT thread_id FROM threads_index
+          WHERE deleted_at IS NOT NULL AND deleted_at <= unixepoch() - ?
+          LIMIT ?`,
+      )
+      .bind(TRASH_RETENTION_SECONDS, TRASH_PURGE_BATCH)
+      .all<{ thread_id: string }>();
+    for (const { thread_id: id } of results ?? []) {
+      await env.DB.batch([
+        env.DB
+          .prepare(
+            `INSERT INTO r2_tombstones (bucket, r2_key)
+               SELECT 'RAW_MAIL', raw_r2_key FROM messages WHERE thread_id = ?1
+               UNION ALL
+               SELECT 'RAW_MAIL', html_r2_key FROM messages
+                WHERE thread_id = ?1 AND html_r2_key IS NOT NULL
+               UNION ALL
+               SELECT 'ATTACHMENTS', a.r2_key FROM attachments a
+                 INNER JOIN messages m ON m.id = a.message_id
+                WHERE m.thread_id = ?1`,
+          )
+          .bind(id),
+        env.DB.prepare("DELETE FROM threads WHERE id = ?").bind(id),
+        env.DB.prepare("DELETE FROM thread_labels WHERE thread_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM thread_locations WHERE thread_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM threads_index WHERE thread_id = ?").bind(id),
+      ]);
+      console.log(`cron: purged trashed thread ${id}`);
+    }
+  } catch (e) {
+    console.error("cron: trash purge failed", e);
+  }
 }
 
 // Approximate per-mail-DB size by summing text_body lengths. Real D1 file

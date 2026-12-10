@@ -426,6 +426,7 @@ export async function listAssignedToUserResolved(
     LEFT JOIN users ru          ON ru.id = ta.resolved_by
     WHERE ta.assignee_id = ?1
       AND ta.resolved_at IS NOT NULL
+      AND ti.deleted_at IS NULL
     ORDER BY ta.resolved_at DESC
     LIMIT ?
   `;

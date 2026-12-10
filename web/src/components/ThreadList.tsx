@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
-import { Archive, Check, ListChecks, MailOpen, Star, Tag, Trash2, X } from "lucide-react";
+import { Archive, Check, ListChecks, MailOpen, RotateCcw, Star, Tag, Trash2, X } from "lucide-react";
 import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
@@ -291,12 +291,34 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     );
   }
 
+  // Outside Trash, Delete moves to Trash (recoverable, so no confirm). In
+  // Trash it deletes forever.
+  const inTrash = scope === "trash";
   function bulkDelete() {
     if (selected.size === 0 || bulkBusy) return;
-    if (!confirm(`Permanently delete ${selected.size} conversation${selected.size === 1 ? "" : "s"}?`)) return;
+    if (
+      inTrash &&
+      !confirm(`Delete ${selected.size} conversation${selected.size === 1 ? "" : "s"} forever? This can't be undone.`)
+    ) {
+      return;
+    }
     const ids = Array.from(selected);
     dismissed.dismissMany(ids);
-    void runBulk(id => fetch(`/api/threads/${id}`, { method: "DELETE" }));
+    void runBulk(id =>
+      fetch(`/api/threads/${id}${inTrash ? "?permanent=1" : ""}`, { method: "DELETE" }),
+    );
+  }
+
+  function bulkRestore() {
+    const ids = Array.from(selected);
+    dismissed.dismissMany(ids);
+    void runBulk(id =>
+      fetch(`/api/threads/${id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ trashed: false }),
+      }),
+    );
   }
 
   function bulkMarkRead() {
@@ -428,6 +450,12 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
           >
             <ListChecks size={20} strokeWidth={1.75} />
           </button>
+          {inTrash ? (
+            <button type="button" onClick={bulkRestore} disabled={bulkBusy} aria-label="Restore" title="Restore" className={BULK_BTN}>
+              <RotateCcw size={20} strokeWidth={1.75} />
+            </button>
+          ) : (
+          <>
           <button type="button" onClick={bulkArchive} disabled={bulkBusy} aria-label="Archive" title="Archive" className={BULK_BTN}>
             <Archive size={20} strokeWidth={1.75} />
           </button>
@@ -479,7 +507,16 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
               </div>
             )}
           </div>
-          <button type="button" onClick={bulkDelete} disabled={bulkBusy} aria-label="Delete" title="Delete" className={`${BULK_BTN} text-red-600 dark:text-red-400`}>
+          </>
+          )}
+          <button
+            type="button"
+            onClick={bulkDelete}
+            disabled={bulkBusy}
+            aria-label={inTrash ? "Delete forever" : "Move to Trash"}
+            title={inTrash ? "Delete forever" : "Move to Trash"}
+            className={`${BULK_BTN} text-red-600 dark:text-red-400`}
+          >
             <Trash2 size={20} strokeWidth={1.75} />
           </button>
         </div>

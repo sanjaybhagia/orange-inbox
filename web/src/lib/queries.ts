@@ -76,6 +76,7 @@ export async function listMailboxesForUser(userId: string): Promise<MailboxRow[]
                 WHERE ti.mailbox_id = mb.id
                   AND ti.unread_count > 0
                   AND ti.archived = 0
+                  AND ti.deleted_at IS NULL
               ) AS unread_count
          FROM mailboxes mb
          INNER JOIN user_mailbox_access uma ON uma.mailbox_id = mb.id
@@ -156,11 +157,16 @@ export async function listThreads(
     // Sent view — threads containing a message sent from this app, archived
     // or not.
     sentOnly?: boolean;
+    // Trash view — only trashed threads. Every other listing hides them.
+    trashedOnly?: boolean;
   } = {},
 ): Promise<ThreadListItem[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const where = ["uma.user_id = ?"];
-  if (opts.sentOnly) {
+  where.push(opts.trashedOnly ? "ti.deleted_at IS NOT NULL" : "ti.deleted_at IS NULL");
+  if (opts.trashedOnly) {
+    // Trash shows archived and unarchived threads alike.
+  } else if (opts.sentOnly) {
     where.push(
       "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = ti.thread_id AND m.direction = 'outbound')",
     );
@@ -264,6 +270,8 @@ export interface ThreadDetail {
     archived: number;
     muted: number;
     pinned: number;
+    // Unix seconds when the thread was moved to Trash; null when not trashed.
+    deleted_at: number | null;
     domain_name: string;
     mailbox_id: string;
     mailbox_local_part: string;
@@ -339,7 +347,7 @@ export async function getThreadDetail(userId: string, threadId: string): Promise
     .prepare(
       `SELECT ti.thread_id AS id, ti.subject_normalized, ti.last_message_at,
               ti.message_count, ti.unread_count, ti.starred, ti.archived,
-              ti.muted, ti.pinned,
+              ti.muted, ti.pinned, ti.deleted_at,
               ti.follow_up_enabled, ti.follow_up_days, ti.follow_up_minutes,
               d.name AS domain_name,
               mb.id AS mailbox_id, mb.local_part AS mailbox_local_part,
@@ -503,6 +511,7 @@ export async function listAssignedToUser(
     WHERE ta.assignee_id = ?1
       AND ta.resolved_at IS NULL
       AND ti.archived = 0
+      AND ti.deleted_at IS NULL
     ORDER BY ti.pinned DESC, ta.assigned_at DESC
     LIMIT ?
   `;
@@ -526,7 +535,8 @@ export async function countAssignedToUser(userId: string): Promise<number> {
                  ON uma.mailbox_id = ti.mailbox_id AND uma.user_id = ?1
         WHERE ta.assignee_id = ?1
           AND ta.resolved_at IS NULL
-          AND ti.archived = 0`,
+          AND ti.archived = 0
+          AND ti.deleted_at IS NULL`,
     )
     .bind(userId)
     .first<{ n: number }>();
@@ -583,6 +593,7 @@ export async function listStarredThreads(
     INNER JOIN user_mailbox_access uma ON uma.mailbox_id = ti.mailbox_id
     WHERE uma.user_id = ?
       AND ti.starred = 1
+      AND ti.deleted_at IS NULL
     ORDER BY ti.last_message_at DESC
     LIMIT ?
   `;
@@ -662,6 +673,7 @@ export async function listSpamReportedThreads(
     INNER JOIN user_mailbox_access uma
             ON uma.mailbox_id = ti.mailbox_id AND uma.user_id = ?
     WHERE ti.thread_id IN (${placeholders})
+      AND ti.deleted_at IS NULL
     ORDER BY ti.last_message_at DESC
     LIMIT ?
   `;
@@ -744,6 +756,7 @@ export async function listDueFollowups(
     WHERE uma.user_id = ?
       AND ti.follow_up_enabled = 1
       AND ti.archived = 0
+      AND ti.deleted_at IS NULL
       AND ti.muted = 0
       AND ti.last_message_at < (
         unixepoch() -

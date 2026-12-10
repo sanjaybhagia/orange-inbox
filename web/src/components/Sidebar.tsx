@@ -8,6 +8,7 @@ import {
   CircleHelp,
   Clock,
   Send,
+  Trash2,
   File,
   Inbox,
   LayoutTemplate,
@@ -591,6 +592,13 @@ function MailNavBody({
           label="Archived"
           active={scope === "archived"}
           icon={<Archive size={18} strokeWidth={1.75} />}
+          collapsed={collapsed}
+        />
+        <SpecialLink
+          href="/inbox/trash"
+          label="Trash"
+          active={scope === "trash"}
+          icon={<Trash2 size={18} strokeWidth={1.75} />}
           collapsed={collapsed}
         />
 
