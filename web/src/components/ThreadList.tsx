@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
-import { Archive, Check, MailOpen, Star, Tag, Trash2, X } from "lucide-react";
+import { Archive, Check, ListChecks, MailOpen, Star, Tag, Trash2, X } from "lucide-react";
 import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
@@ -26,7 +26,7 @@ interface AppliableLabel {
 }
 
 const BULK_BTN =
-  "grid h-11 w-11 place-items-center rounded-full text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";
+  "grid h-11 w-11 md:h-9 md:w-9 shrink-0 place-items-center rounded-full text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-900 disabled:opacity-40";
 
 const SWIPE_THRESHOLD_PX = 80;
 const SWIPE_MAX_VERTICAL_PX = 30;
@@ -218,14 +218,39 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     return () => document.removeEventListener("mousedown", onDown);
   }, [labelMenuOpen]);
 
-  function toggleOne(id: string, on: boolean) {
+  // Last row toggled without Shift; Shift+click selects the range from it.
+  const anchorRef = useRef<string | null>(null);
+
+  function toggleOne(id: string, on: boolean, range = false) {
+    const ids = threads.map(t => t.id);
+    const from = range && anchorRef.current ? ids.indexOf(anchorRef.current) : -1;
+    const to = ids.indexOf(id);
+    if (!range || from < 0) anchorRef.current = id;
     setSelected(prev => {
       const next = new Set(prev);
-      if (on) next.add(id);
-      else next.delete(id);
+      const span = from >= 0 && to >= 0
+        ? ids.slice(Math.min(from, to), Math.max(from, to) + 1)
+        : [id];
+      for (const x of span) {
+        if (on) next.add(x);
+        else next.delete(x);
+      }
       return next;
     });
   }
+
+  const allSelected = threads.length > 0 && selected.size === threads.length;
+
+  // Escape leaves selection mode.
+  const hasSelection = selected.size > 0;
+  useEffect(() => {
+    if (!hasSelection) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setSelected(new Set());
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasSelection]);
 
 
   async function runBulk(action: (id: string) => Promise<Response>) {
@@ -379,7 +404,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {selected.size > 0 && (
-        <div className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-2">
+        <div className="sticky top-0 z-20 flex h-14 items-center gap-1 md:gap-0.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-2">
           <button
             type="button"
             onClick={() => setSelected(new Set())}
@@ -389,9 +414,20 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
           >
             <X size={20} strokeWidth={1.75} />
           </button>
-          <span className="flex-1 text-[15px] font-semibold tabular-nums">
+          <span className="flex-1 min-w-0 truncate whitespace-nowrap text-[15px] md:text-sm font-semibold tabular-nums">
             {selected.size} selected
           </span>
+          <button
+            type="button"
+            onClick={() => setSelected(allSelected ? new Set() : new Set(threads.map(t => t.id)))}
+            disabled={bulkBusy}
+            aria-pressed={allSelected}
+            aria-label={allSelected ? "Select none" : "Select all"}
+            title={allSelected ? "Select none" : "Select all"}
+            className={`${BULK_BTN} ${allSelected ? "text-[var(--color-brand)]" : ""}`}
+          >
+            <ListChecks size={20} strokeWidth={1.75} />
+          </button>
           <button type="button" onClick={bulkArchive} disabled={bulkBusy} aria-label="Archive" title="Archive" className={BULK_BTN}>
             <Archive size={20} strokeWidth={1.75} />
           </button>
@@ -493,7 +529,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                   isExiting={dismissed.isDismissed(t.id)}
                   enterIndex={orderIndex.get(t.id) ?? 0}
                   onExited={onExited}
-                  onToggleSelect={on => toggleOne(t.id, on)}
+                  onToggleSelect={(on, range) => toggleOne(t.id, on, range)}
                   onSwipeArchive={() => archiveOneFromSwipe(t.id)}
                 />
               ))}
@@ -537,9 +573,14 @@ interface ThreadRowProps {
   // Flat position in the list, used to stagger the entrance animation.
   enterIndex: number;
   onExited: (id: string) => void;
-  onToggleSelect: (on: boolean) => void;
+  onToggleSelect: (on: boolean, range?: boolean) => void;
   onSwipeArchive: () => void;
 }
+
+// Hold this long on a row (touch) to start selecting. iOS never fires
+// contextmenu on links, so long-press needs its own timer.
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_SLOP_PX = 10;
 
 function ThreadRow({
   thread: t,
@@ -604,10 +645,28 @@ function ThreadRow({
   const [dragX, setDragX] = useState(0);
   const [animating, setAnimating] = useState(false);
 
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when a long-press toggled the row, so the click that follows the
+  // finger lifting doesn't also open the thread or toggle it back.
+  const longPressFired = useRef(false);
+  function cancelLongPress() {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressTimer.current = null;
+  }
+  useEffect(() => cancelLongPress, []);
+
   function onTouchStart(e: React.TouchEvent<HTMLLIElement>) {
     const t0 = e.touches[0];
     startRef.current = { x: t0.clientX, y: t0.clientY };
     setAnimating(false);
+    longPressFired.current = false;
+    cancelLongPress();
+    longPressTimer.current = setTimeout(() => {
+      longPressTimer.current = null;
+      longPressFired.current = true;
+      onToggleSelect(!isSelected);
+      navigator.vibrate?.(10);
+    }, LONG_PRESS_MS);
   }
 
   function onTouchMove(e: React.TouchEvent<HTMLLIElement>) {
@@ -616,6 +675,7 @@ function ThreadRow({
     const t0 = e.touches[0];
     const dx = t0.clientX - start.x;
     const dy = t0.clientY - start.y;
+    if (Math.abs(dx) > LONG_PRESS_SLOP_PX || Math.abs(dy) > LONG_PRESS_SLOP_PX) cancelLongPress();
     // Lock out vertical drags so the page can still scroll naturally.
     if (Math.abs(dy) > SWIPE_MAX_VERTICAL_PX && Math.abs(dy) > Math.abs(dx)) {
       startRef.current = null;
@@ -631,6 +691,7 @@ function ThreadRow({
   }
 
   function onTouchEnd() {
+    cancelLongPress();
     const start = startRef.current;
     startRef.current = null;
     if (!start) {
@@ -652,6 +713,7 @@ function ThreadRow({
   }
 
   function onTouchCancel() {
+    cancelLongPress();
     startRef.current = null;
     setAnimating(true);
     setDragX(0);
@@ -698,7 +760,7 @@ function ThreadRow({
           transform: swiping ? `translateX(${dragX}px)` : undefined,
           transition: animating ? "transform 150ms ease-out" : undefined,
         }}
-        className={`relative ${
+        className={`group relative ${
           isActive || isSelected
             ? "bg-[color-mix(in_srgb,var(--color-brand)_8%,transparent)]"
             : "bg-white dark:bg-neutral-950 md:hover:bg-neutral-50 md:dark:hover:bg-neutral-900/60"
@@ -707,9 +769,16 @@ function ThreadRow({
         <div className="flex items-stretch">
           <button
             type="button"
-            onClick={() => onToggleSelect(!isSelected)}
+            onClick={e => {
+              if (longPressFired.current) {
+                longPressFired.current = false;
+                return;
+              }
+              onToggleSelect(!isSelected, e.shiftKey);
+            }}
             aria-pressed={isSelected}
             aria-label={isSelected ? `Deselect ${sender}` : `Select ${sender}`}
+            title="Select"
             className="shrink-0 pl-4 pr-3 pt-3.5 self-start"
           >
             {isSelected ? (
@@ -717,21 +786,43 @@ function ThreadRow({
                 <Check size={20} strokeWidth={2.25} />
               </span>
             ) : (
-              <Avatar seed={avatarSeed} label={sender} size="lg" />
+              // The avatar turns into an empty checkbox while selecting, or on
+              // hover with a mouse, so it's clear the avatar is the selector.
+              <span className="relative block h-10 w-10">
+                <span className={selectionMode ? "invisible" : "md:group-hover:invisible"}>
+                  <Avatar seed={avatarSeed} label={sender} size="lg" />
+                </span>
+                <span
+                  aria-hidden
+                  className={`absolute inset-0 rounded-full border-2 border-neutral-300 bg-white dark:border-neutral-600 dark:bg-neutral-950 ${
+                    selectionMode ? "block" : "hidden md:group-hover:block"
+                  }`}
+                />
+              </span>
             )}
           </button>
           <Link
             data-thread-row
             href={`/inbox/${encodeURIComponent(scope)}/${t.id}`}
             onClick={e => {
+              if (longPressFired.current) {
+                longPressFired.current = false;
+                e.preventDefault();
+                return;
+              }
               // In selection mode a tap toggles the row instead of opening it.
               if (selectionMode) {
                 e.preventDefault();
-                onToggleSelect(!isSelected);
+                onToggleSelect(!isSelected, e.shiftKey);
               }
             }}
             onContextMenu={e => {
-              // Long-press on touch / right-click starts selection.
+              // Right-click starts selection. A touch long-press is handled by
+              // the row's timer, which may already have fired.
+              if (longPressFired.current) {
+                e.preventDefault();
+                return;
+              }
               if (!selectionMode) {
                 e.preventDefault();
                 onToggleSelect(true);
@@ -741,7 +832,8 @@ function ThreadRow({
               paddingTop: "var(--row-py)",
               paddingBottom: "var(--row-py)",
             }}
-            className="flex-1 min-w-0 block pr-5 border-b border-neutral-100 dark:border-neutral-900"
+            // No iOS link preview or text selection on long-press; that gesture selects.
+            className="flex-1 min-w-0 block pr-5 border-b border-neutral-100 dark:border-neutral-900 max-md:select-none max-md:[-webkit-touch-callout:none]"
           >
             <div className="flex items-center gap-2">
               <span
