@@ -823,7 +823,13 @@ function ComposeModal({
     return (
       <MinimizedBar
         title={subject || (args.replyToMessageId ? "Reply" : "New message")}
-        onRestore={() => setMinimized(false)}
+        onRestore={() => {
+          // The editor unmounts while minimized and re-seeds from `seedHtml`
+          // on remount — point it at what the user actually typed so the
+          // restored draft isn't reset to the original prefill/quote.
+          setSeedHtml(bodyHtml);
+          setMinimized(false);
+        }}
         onClose={tryDiscard}
         confirmingDiscard={confirmingDiscard}
         cancelDiscard={() => setConfirmingDiscard(false)}
