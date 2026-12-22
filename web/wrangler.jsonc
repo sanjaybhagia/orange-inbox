@@ -96,10 +96,11 @@
     // MCP server at /mcp. Agents authenticate with the Cloudflare Access
     // service token whose client ID is below (not a secret; the secret stays
     // with the agent) and act as MCP_USER_EMAIL. MCP_ALLOW_SEND = "true"
-    // adds a send_draft tool; otherwise agents can only prepare drafts.
+    // adds send_email, send_reply and send_draft; otherwise agents can only
+    // prepare drafts.
     "MCP_SERVICE_TOKEN_CLIENT_ID": "e47d81706e6e60c0cb87a918d6145dce.access",
     "MCP_USER_EMAIL": "sanjay.bhagia@gmail.com",
-    "MCP_ALLOW_SEND": "false"
+    "MCP_ALLOW_SEND": "true"
   }
 
   // INTERNAL_SECRET and VAPID_PRIVATE_KEY are provisioned as Worker secrets

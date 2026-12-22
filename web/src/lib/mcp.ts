@@ -25,8 +25,8 @@ import { setThreadArchived } from "./threads-mutate";
 
 // MCP server (Streamable HTTP, stateless JSON responses) so AI agents can
 // read the mailbox and prepare drafts. Agents never send unless the operator
-// sets MCP_ALLOW_SEND = "true"; otherwise drafts wait for a person to press
-// Send in the app.
+// sets MCP_ALLOW_SEND = "true" (adds send_email, send_reply and send_draft);
+// otherwise drafts wait for a person to press Send in the app.
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY_CHARS = 20_000;
@@ -173,6 +173,39 @@ async function createPersonalLabel(userId: string, name: string): Promise<LabelR
     .run();
   return { id, name, color: null, mailbox_id: null };
 }
+
+// Who a reply goes to, from which mailbox, with which subject. Shared by
+// create_reply_draft and send_reply so both address replies the same way.
+async function resolveReply(userId: string, args: Record<string, unknown>) {
+  const detail = await getThreadDetail(userId, requireString(args, "thread_id"));
+  if (!detail) throw new ToolError("thread not found");
+  const wanted = typeof args.message_id === "string" ? args.message_id : null;
+  const target = wanted
+    ? detail.messages.find(m => m.id === wanted)
+    : [...detail.messages].reverse().find(m => m.direction === "inbound") ??
+      detail.messages[detail.messages.length - 1];
+  if (!target) throw new ToolError("message not found in this thread");
+
+  const subject = target.subject ?? detail.thread.subject_normalized;
+  // Replying to your own sent message (a follow-up) goes to its recipients.
+  const to =
+    target.direction === "inbound"
+      ? [target.reply_to_addr || target.from_addr]
+      : (JSON.parse(target.to_json) as { addr: string }[]).map(x => x.addr);
+  return {
+    mailboxId: detail.thread.mailbox_id,
+    to,
+    subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+    replyToMessageId: target.id,
+  };
+}
+
+const REPLY_PROPS = {
+  thread_id: str("Thread to reply to."),
+  body: str("Reply text, plain text. Blank lines separate paragraphs."),
+  message_id: str("Message to reply to. Default: the latest message from someone else."),
+  cc: strList("Extra Cc addresses."),
+};
 
 const TOOLS: Tool[] = [
   {
@@ -380,39 +413,16 @@ const TOOLS: Tool[] = [
       "Save a reply to a conversation as a draft. It is sent from the address the email " +
       "arrived at, to the sender (or their Reply-To), with a Re: subject, and threads with the " +
       "original. The owner reviews and sends it from the Drafts view.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        thread_id: str("Thread to reply to."),
-        body: str("Reply text, plain text. Blank lines separate paragraphs."),
-        message_id: str("Message to reply to. Default: the latest message from someone else."),
-        cc: strList("Extra Cc addresses."),
-      },
-      required: ["thread_id", "body"],
-    },
+    inputSchema: { type: "object", properties: REPLY_PROPS, required: ["thread_id", "body"] },
     async run(userId, args) {
-      const detail = await getThreadDetail(userId, requireString(args, "thread_id"));
-      if (!detail) throw new ToolError("thread not found");
-      const wanted = typeof args.message_id === "string" ? args.message_id : null;
-      const target = wanted
-        ? detail.messages.find(m => m.id === wanted)
-        : [...detail.messages].reverse().find(m => m.direction === "inbound") ??
-          detail.messages[detail.messages.length - 1];
-      if (!target) throw new ToolError("message not found in this thread");
-
-      const subject = target.subject ?? detail.thread.subject_normalized;
-      // Replying to your own sent message (a follow-up) goes to its recipients.
-      const to =
-        target.direction === "inbound"
-          ? [target.reply_to_addr || target.from_addr]
-          : (JSON.parse(target.to_json) as { addr: string }[]).map(x => x.addr);
+      const r = await resolveReply(userId, args);
       const id = await createDraft(userId, {
-        mailbox_id: detail.thread.mailbox_id,
-        to,
+        mailbox_id: r.mailboxId,
+        to: r.to,
         cc: optList(args, "cc"),
-        subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+        subject: r.subject,
         body: textToHtml(requireString(args, "body")),
-        reply_to_message_id: target.id,
+        reply_to_message_id: r.replyToMessageId,
       });
       return { draft_id: id, ...draftView((await getDraft(userId, id))!) };
     },
@@ -486,9 +496,63 @@ const TOOLS: Tool[] = [
   },
 ];
 
+const SENDS_NOW = " Sends immediately and cannot be undone: only use it when the user asked you to send.";
+
+const SEND_TOOLS: Tool[] = [
+  {
+    name: "send_email",
+    description:
+      "Send a new email (not a reply) now, from one of your mailboxes." + SENDS_NOW,
+    inputSchema: {
+      type: "object",
+      properties: {
+        from_mailbox_id: str("Mailbox to send from (from list_mailboxes)."),
+        to: strList("Recipients."),
+        cc: strList("Cc recipients."),
+        bcc: strList("Bcc recipients."),
+        subject: str("Subject."),
+        body: str("Body, plain text. Blank lines separate paragraphs."),
+      },
+      required: ["from_mailbox_id", "to", "subject", "body"],
+    },
+    async run(userId, args) {
+      const to = optList(args, "to");
+      if (to.length === 0) throw new ToolError("to is required");
+      const res = await sendMessage(userId, {
+        fromMailboxId: requireString(args, "from_mailbox_id"),
+        to,
+        cc: optList(args, "cc"),
+        bcc: optList(args, "bcc"),
+        subject: requireString(args, "subject"),
+        body: textToHtml(requireString(args, "body")),
+      });
+      return { sent: true, message_id: res.messageId, thread_id: res.threadId };
+    },
+  },
+  {
+    name: "send_reply",
+    description:
+      "Reply to a conversation now. Addressed like create_reply_draft: from the address the " +
+      "email arrived at, to the sender (or their Reply-To), threaded with the original." + SENDS_NOW,
+    inputSchema: { type: "object", properties: REPLY_PROPS, required: ["thread_id", "body"] },
+    async run(userId, args) {
+      const r = await resolveReply(userId, args);
+      const res = await sendMessage(userId, {
+        fromMailboxId: r.mailboxId,
+        to: r.to,
+        cc: optList(args, "cc"),
+        subject: r.subject,
+        body: textToHtml(requireString(args, "body")),
+        replyToMessageId: r.replyToMessageId,
+      });
+      return { sent: true, message_id: res.messageId, thread_id: res.threadId };
+    },
+  },
+];
+
 const SEND_TOOL: Tool = {
   name: "send_draft",
-  description: "Send one of your drafts now. Only available because the owner enabled agent sending.",
+  description: "Send one of your drafts now." + SENDS_NOW,
   inputSchema: { type: "object", properties: { draft_id: str("Draft to send.") }, required: ["draft_id"] },
   async run(userId, args) {
     const draftId = requireString(args, "draft_id");
@@ -511,7 +575,7 @@ const SEND_TOOL: Tool = {
 };
 
 function tools(): Tool[] {
-  return sendAllowed() ? [...TOOLS, SEND_TOOL] : TOOLS;
+  return sendAllowed() ? [...TOOLS, ...SEND_TOOLS, SEND_TOOL] : TOOLS;
 }
 
 // ─── JSON-RPC ───────────────────────────────────────────────────────────────
@@ -535,7 +599,7 @@ export async function handleRpc(userId: string, req: RpcRequest): Promise<unknow
         instructions:
           "Read and search this mailbox, and prepare drafts. " +
           (sendAllowed()
-            ? "send_draft sends immediately; only use it when the user asked you to send."
+            ? "send_email, send_reply and send_draft send immediately; only use them when the user asked you to send."
             : "You cannot send: drafts wait for the owner to review and send them in the app.") +
           UNTRUSTED,
       };
