@@ -109,16 +109,21 @@ function optLimit(args: Record<string, unknown>, def: number): number {
   return Number.isFinite(n) ? Math.min(Math.max(Math.floor(n), 1), 100) : def;
 }
 
-// Plain text from the agent → the HTML the compose editor stores.
+// Plain text from the agent → the HTML the compose editor stores. The editor
+// writes a blank line as an empty paragraph, and htmlToText (the text/plain
+// part, and what the app shows for sent mail) relies on that: back-to-back
+// <p>s become single line breaks. So separate paragraphs the same way.
 function textToHtml(text: string): string {
   const esc = text
+    .replace(/\r\n?/g, "\n")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
   return esc
-    .split(/\n{2,}/)
+    .trim()
+    .split(/\n[ \t]*\n\s*/)
     .map(p => `<p>${p.replace(/\n/g, "<br>")}</p>`)
-    .join("");
+    .join("<p><br></p>");
 }
 
 function draftView(d: {
