@@ -665,12 +665,41 @@ function UtilityIcon({
   );
 }
 
-// Mail views are rendered per request, so by default the router fetches one
-// only when its link is clicked, and the click waits on the server. `true`
-// has it fetch the whole view when the link comes on screen, so a click shows
-// the list at once from that copy; ReaderProvider then asks for a fresh one
-// if the copy is more than a few seconds old.
-const MAIL_VIEW_PREFETCH = true;
+// A link to a mail view. Mail views are rendered per request, so by default
+// the router fetches one only when its link is clicked, and the click waits
+// on the server. This link has the router fetch the whole view as soon as the
+// pointer (or a finger) reaches it, so that by the time the click lands the
+// list is usually there and shows at once.
+//
+// Only the link under the pointer is fetched ahead. Fetching every link in
+// the sidebar was tried: the router throws those copies away on every
+// refresh, which this app does after each change, and fetches them all again.
+function MailViewLink({
+  onPointerEnter,
+  onPointerLeave,
+  onTouchStart,
+  ...rest
+}: React.ComponentProps<typeof Link>) {
+  const [intent, setIntent] = useState(false);
+  return (
+    <Link
+      {...rest}
+      prefetch={intent ? true : undefined}
+      onPointerEnter={e => {
+        setIntent(true);
+        onPointerEnter?.(e);
+      }}
+      onPointerLeave={e => {
+        setIntent(false);
+        onPointerLeave?.(e);
+      }}
+      onTouchStart={e => {
+        setIntent(true);
+        onTouchStart?.(e);
+      }}
+    />
+  );
+}
 
 function SpecialLink({
   href,
@@ -687,16 +716,15 @@ function SpecialLink({
   icon: React.ReactNode;
   collapsed: boolean;
   unreadCount?: number;
-  // Fetch the whole view ahead of time (see MAIL_VIEW_PREFETCH).
+  // A mail view: fetch it ahead of the click (see MailViewLink).
   preload?: boolean;
 }) {
   const hasUnread = (unreadCount ?? 0) > 0;
-  const prefetch = preload ? MAIL_VIEW_PREFETCH : undefined;
+  const NavLink = preload ? MailViewLink : Link;
   if (collapsed) {
     return (
-      <Link
+      <NavLink
         href={href}
-        prefetch={prefetch}
         title={hasUnread ? `${label} (${unreadCount} unread)` : label}
         aria-label={hasUnread ? `${label}, ${unreadCount} unread` : label}
         className={`relative flex items-center justify-center w-10 h-10 mx-auto my-0.5 rounded-md ${
@@ -712,13 +740,12 @@ function SpecialLink({
             className="absolute top-1 right-1 inline-block h-2 w-2 rounded-full bg-[var(--color-brand)]"
           />
         )}
-      </Link>
+      </NavLink>
     );
   }
   return (
-    <Link
+    <NavLink
       href={href}
-      prefetch={prefetch}
       aria-current={active ? "page" : undefined}
       className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm ${
         active
@@ -731,7 +758,7 @@ function SpecialLink({
         {label}
       </span>
       {hasUnread && <UnreadBadge count={unreadCount ?? 0} active={active} />}
-    </Link>
+    </NavLink>
   );
 }
 
@@ -784,9 +811,8 @@ function DomainEntry({
     // Collapsed sidebar: one icon per multi-mailbox domain (clickable to the
     // unified view). Drilling into individual mailboxes requires expanding.
     return (
-      <Link
+      <MailViewLink
         href={`/inbox/${domainScope}`}
-        prefetch={MAIL_VIEW_PREFETCH}
         title={domain.name}
         aria-label={domain.name}
         aria-current={domainActive ? "page" : undefined}
@@ -809,7 +835,7 @@ function DomainEntry({
             className="absolute top-1 right-1 inline-block h-2 w-2 rounded-full bg-[var(--color-brand)]"
           />
         )}
-      </Link>
+      </MailViewLink>
     );
   }
 
@@ -892,9 +918,8 @@ function ExpandableDomainGroup({
       onDragEnd={domainDrag.onDragEnd}
     >
       <div className="group flex items-stretch">
-        <Link
+        <MailViewLink
           href={`/inbox/${domainScope}`}
-          prefetch={MAIL_VIEW_PREFETCH}
           aria-current={domainActive ? "page" : undefined}
           className={`flex-1 flex h-10 items-center gap-3 rounded-lg px-3 text-sm min-w-0 ${
             domainActive
@@ -905,7 +930,7 @@ function ExpandableDomainGroup({
           <DomainAvatar domain={domain} active={domainActive} />
           <span className="truncate flex-1">{domain.name}</span>
           {totalUnread > 0 && <UnreadBadge count={totalUnread} active={domainActive} />}
-        </Link>
+        </MailViewLink>
         <button
           type="button"
           onClick={toggle}
@@ -993,9 +1018,8 @@ function SidebarMailbox({
 
   if (collapsed) {
     return (
-      <Link
+      <MailViewLink
         href={`/inbox/${mb.id}`}
-        prefetch={MAIL_VIEW_PREFETCH}
         title={collapsedTitle}
         aria-label={ariaLabel}
         aria-current={active ? "page" : undefined}
@@ -1018,14 +1042,13 @@ function SidebarMailbox({
             className="absolute top-1 right-1 inline-block h-2 w-2 rounded-full bg-[var(--color-brand)]"
           />
         )}
-      </Link>
+      </MailViewLink>
     );
   }
 
   return (
-    <Link
+    <MailViewLink
       href={`/inbox/${mb.id}`}
-      prefetch={MAIL_VIEW_PREFETCH}
       aria-label={ariaLabel}
       aria-current={active ? "page" : undefined}
       title={tooltip}
@@ -1060,7 +1083,7 @@ function SidebarMailbox({
         </span>
       )}
       {hasUnread && <UnreadBadge count={mb.unread_count} active={active} />}
-    </Link>
+    </MailViewLink>
   );
 }
 
