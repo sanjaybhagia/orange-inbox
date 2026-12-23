@@ -9,7 +9,10 @@ import {
   listSpamReportedThreads,
   listStarredThreads,
   listThreads,
+  type ThreadListItem,
 } from "@/lib/queries";
+import { getContactsLookup } from "@/lib/contacts";
+import { dateBucket } from "@/lib/format";
 import { listAssignedToUserResolved } from "@/lib/assignments";
 import AssignmentStatusTabs, {
   parseAssignmentStatus,
@@ -24,6 +27,7 @@ import ThreadList from "@/components/ThreadList";
 import DraftsList from "@/components/DraftsList";
 import ComposeProvider from "@/components/ComposeProvider";
 import { DismissedThreadsProvider } from "@/components/DismissedThreadsProvider";
+import { ReaderPane, ReaderProvider, type SerializedContacts } from "@/components/Reader";
 import { ToastProvider } from "@/components/ToastProvider";
 import ComposeFromUrl from "@/components/ComposeFromUrl";
 import SearchBar from "@/components/SearchBar";
@@ -48,30 +52,50 @@ export default async function InboxLayout({
   const user = await getCurrentUser();
   if (!user) return <SignInPrompt />;
 
+  const [cookieStore, headerStore] = await Promise.all([cookies(), headers()]);
+  // Assignment status tab (#99). Same next-url workaround — `?status=resolved`
+  // on /inbox/assigned switches the list query from active to resolved.
+  const assignmentStatus = readAssignmentStatusFromHeaders(headerStore);
+
+  // Everything below goes to the database in one round. The list for this
+  // scope is requested alongside the sidebar data instead of after it: for a
+  // mailbox or domain scope that means before the scope has been checked
+  // against what the user can see, so that result is only used once the
+  // check further down has passed.
+  const requestedDomainId = scope.startsWith("domain:") ? scope.slice("domain:".length) : null;
+  const showResolvedAssignments = scope === "assigned" && assignmentStatus === "resolved";
+  // The mail views show threads in the reading pane, which needs the address
+  // book for its sender badges.
+  const readerEnabled = scope !== "drafts" && !FULL_PAGE_SCOPES.has(scope);
   const [
     domains,
     mailboxes,
     identities,
     savedSearches,
-    cookieStore,
-    headerStore,
     assignedCount,
+    requestedThreads,
+    drafts,
+    resolvedAssignments,
+    contactsLookup,
   ] = await Promise.all([
     listDomainsForUser(user.id),
     listMailboxesForUser(user.id),
     listIdentities(user.id),
     listSavedSearches(user.id),
-    cookies(),
-    headers(),
     // Sidebar badge for "Assigned to me" — keep with the rest of the layout
     // data fetches so it's a single round-trip from the layout's perspective.
     countAssignedToUser(user.id),
+    loadThreads(user.id, scope, requestedDomainId, showResolvedAssignments),
+    scope === "drafts" ? listDraftsForUser(user.id) : Promise.resolve([]),
+    // Resolved-history tab (#99) on /inbox/assigned. Fetched separately from
+    // the main `threads` array because the row shape is different (resolved
+    // metadata + Reopen action) and rendered by ResolvedAssignmentsList
+    // rather than ThreadList.
+    showResolvedAssignments ? listAssignedToUserResolved(user.id) : Promise.resolve([]),
+    readerEnabled ? getContactsLookup(user.id) : Promise.resolve(null),
   ]);
   const sidebarCollapsed = cookieStore.get("sidebar-collapsed")?.value === "1";
 
-  // Assignment status tab (#99). Same next-url workaround — `?status=resolved`
-  // on /inbox/assigned switches the list query from active to resolved.
-  const assignmentStatus = readAssignmentStatusFromHeaders(headerStore);
   // Default open: this section is the whole point of the saved-search feature,
   // and it's empty for new users so collapsing-by-default would hide the
   // discoverability hint. Toggling writes a cookie that flips the default.
@@ -112,8 +136,9 @@ export default async function InboxLayout({
   ]);
   // `domain:<id>` is a unified view across every mailbox the user can read on
   // a given domain — picked up below in the listThreads filter.
-  const domainScopeId = scope.startsWith("domain:") ? scope.slice("domain:".length) : null;
-  const matchedDomain = domainScopeId ? domains.find(d => d.id === domainScopeId) ?? null : null;
+  const matchedDomain = requestedDomainId
+    ? domains.find(d => d.id === requestedDomainId) ?? null
+    : null;
   const isValidScope =
     SPECIAL_SCOPES.has(scope) ||
     mailboxes.some(mb => mb.id === scope) ||
@@ -130,80 +155,10 @@ export default async function InboxLayout({
   const isTrash = effectiveScope === "trash";
   const isDomainScope = matchedDomain !== null && effectiveScope === scope;
   // Full-page scopes own the main area — no middle column, no thread/draft fetch.
-  const isFullPage =
-    effectiveScope === "contacts" ||
-    effectiveScope === "templates" ||
-    effectiveScope === "settings" ||
-    effectiveScope === "help" ||
-    effectiveScope === "aliases" ||
-    effectiveScope === "scheduled";
-  const mailboxId =
-    effectiveScope === "all" ||
-    isDrafts ||
-    isFollowups ||
-    isAssigned ||
-    isSpam ||
-    isStarred ||
-    isArchived ||
-    isSent ||
-    isTrash ||
-    isFullPage ||
-    isDomainScope
-      ? undefined
-      : effectiveScope;
-
-  // Resolved-history tab (#99) on /inbox/assigned. Fetched separately from
-  // the main `threads` array because the row shape is different (resolved
-  // metadata + Reopen action) and rendered by ResolvedAssignmentsList rather
-  // than ThreadList.
-  const showResolvedAssignments = isAssigned && assignmentStatus === "resolved";
-
-  const [threads, drafts, resolvedAssignments] = await Promise.all([
-    isDrafts || isFullPage
-      ? Promise.resolve([])
-      : isFollowups
-        ? // Follow-ups (issue #26): threads opted into follow-up that are
-          // now overdue without a reply. Cross-mailbox by design.
-          listDueFollowups(user.id)
-        : isAssigned
-        ? showResolvedAssignments
-          ? // The resolved tab uses its own list component — keep `threads`
-            // empty here so the active ThreadList doesn't briefly render.
-            Promise.resolve([])
-          : // Assigned-to-me (#27) spans every mailbox the user is a member of,
-            // filtered on thread_assignments.assignee_id.
-            listAssignedToUser(user.id)
-        : isSpam
-        ? // Spam (#74) spans every mailbox — reported-spam messages were
-          // auto-archived so this view is the only place to review them.
-          listSpamReportedThreads(user.id)
-        : isStarred
-        ? // Starred view — cross-mailbox listing of every thread the user
-          // has hit ★ on. Includes archived rows so it doubles as a
-          // "saved for later" stash. See listStarredThreads.
-          listStarredThreads(user.id)
-        : isArchived
-        ? // Archived view (#125): only archived threads — cross-mailbox so
-          // anything the user has previously archived is findable in one
-          // place, with includeMuted so muted-and-archived rows surface too.
-          listThreads(user.id, { archivedOnly: true, includeMuted: true })
-        : isSent
-        ? listThreads(user.id, { sentOnly: true, includeMuted: true })
-        : isTrash
-        ? listThreads(user.id, { trashedOnly: true, includeMuted: true })
-        : listThreads(user.id, {
-              mailboxId,
-              domainId: isDomainScope ? matchedDomain!.id : undefined,
-              // Per-mailbox views hide muted threads; the unified "all" / domain
-              // views show them so muted mail is still findable without leaving
-              // the inbox UI.
-              includeMuted: mailboxId === undefined,
-            }),
-    isDrafts ? listDraftsForUser(user.id) : Promise.resolve([]),
-    showResolvedAssignments
-      ? listAssignedToUserResolved(user.id)
-      : Promise.resolve([]),
-  ]);
+  const isFullPage = FULL_PAGE_SCOPES.has(effectiveScope);
+  // An unrecognised scope shows the unified inbox; that is the one case
+  // where the list requested above is not the list to show.
+  const threads = isValidScope ? requestedThreads : await loadThreads(user.id, "all", null, false);
 
   if (
     domains.length === 0 &&
@@ -310,6 +265,12 @@ export default async function InboxLayout({
   const initialContactsMailbox = readMailboxParamFromHeaders(headerStore);
 
 
+  // Stamps this render of the layout. The open thread refetches itself when
+  // it changes, which is after every router.refresh(). A server render
+  // happens once per request, so reading the clock here is the intent.
+  // eslint-disable-next-line react-hooks/purity
+  const renderedAt = Date.now();
+
   const listContent = isFullPage ? null : (
     <>
       <header className="hidden md:flex h-12 shrink-0 items-center px-5">
@@ -326,6 +287,8 @@ export default async function InboxLayout({
             threads={threads}
             scope={effectiveScope}
             showDomain={effectiveScope === "all"}
+            serverBuckets={threads.map(t => dateBucket(t.last_message_at, renderedAt))}
+            serverNow={renderedAt}
           />
         </>
       )}
@@ -339,6 +302,13 @@ export default async function InboxLayout({
         undoSendSeconds={user.undo_send_seconds}
       >
         <DismissedThreadsProvider>
+        <ReaderProvider
+          enabled={readerEnabled}
+          scope={effectiveScope}
+          contacts={serializeContacts(contactsLookup)}
+          currentUserId={user.id}
+          epoch={renderedAt}
+        >
         <ComposeFromUrl />
         <AppBadgeSync />
         <KeyboardShortcuts />
@@ -365,13 +335,86 @@ export default async function InboxLayout({
             title={scopeLabel}
             scope={effectiveScope}
             list={listContent}
-            main={children}
+            main={
+              <ReaderPane placeholder="Select a thread to read it.">{children}</ReaderPane>
+            }
           />
         </SectionDrawerWrap>
+        </ReaderProvider>
         </DismissedThreadsProvider>
       </ComposeProvider>
     </ToastProvider>
   );
+}
+
+// Scopes that own the whole main area: no thread list, no reading pane.
+const FULL_PAGE_SCOPES = new Set([
+  "contacts",
+  "templates",
+  "settings",
+  "help",
+  "aliases",
+  "scheduled",
+]);
+
+// The thread list for a scope. `scope` is one of the named scopes, a
+// `domain:<id>` scope (pass its id as `domainId`) or a mailbox id. Every
+// query here joins user_mailbox_access for the caller, so a mailbox or domain
+// the user cannot read yields no rows.
+function loadThreads(
+  userId: string,
+  scope: string,
+  domainId: string | null,
+  showResolvedAssignments: boolean,
+): Promise<ThreadListItem[]> {
+  if (scope === "drafts" || FULL_PAGE_SCOPES.has(scope)) return Promise.resolve([]);
+  switch (scope) {
+    case "followups":
+      // Follow-ups (issue #26): threads opted into follow-up that are now
+      // overdue without a reply. Cross-mailbox by design.
+      return listDueFollowups(userId);
+    case "assigned":
+      // Assigned-to-me (#27) spans every mailbox the user is a member of,
+      // filtered on thread_assignments.assignee_id. The resolved tab uses its
+      // own list component, so the thread list stays empty there.
+      return showResolvedAssignments ? Promise.resolve([]) : listAssignedToUser(userId);
+    case "spam":
+      // Spam (#74) spans every mailbox — reported-spam messages were
+      // auto-archived so this view is the only place to review them.
+      return listSpamReportedThreads(userId);
+    case "starred":
+      // Starred view — cross-mailbox listing of every thread the user has
+      // hit ★ on. Includes archived rows so it doubles as a "saved for later"
+      // stash. See listStarredThreads.
+      return listStarredThreads(userId);
+    case "archived":
+      // Archived view (#125): only archived threads — cross-mailbox so
+      // anything the user has previously archived is findable in one place,
+      // with includeMuted so muted-and-archived rows surface too.
+      return listThreads(userId, { archivedOnly: true, includeMuted: true });
+    case "sent":
+      return listThreads(userId, { sentOnly: true, includeMuted: true });
+    case "trash":
+      return listThreads(userId, { trashedOnly: true, includeMuted: true });
+    case "all":
+      return listThreads(userId, { includeMuted: true });
+  }
+  // Per-mailbox views hide muted threads; the unified "all" / domain views
+  // show them so muted mail is still findable without leaving the inbox UI.
+  if (domainId !== null) return listThreads(userId, { domainId, includeMuted: true });
+  return listThreads(userId, { mailboxId: scope, includeMuted: false });
+}
+
+// The address-book lookup holds Sets and a Map, which cannot be passed to a
+// client component; ReaderProvider rebuilds them from these arrays.
+function serializeContacts(
+  lookup: Awaited<ReturnType<typeof getContactsLookup>> | null,
+): SerializedContacts {
+  if (!lookup) return { emails: [], tz: [] };
+  return {
+    emails: Array.from(lookup.emails),
+    tz: Array.from(lookup.tzByEmail, ([email, v]) => [email, v.tz, v.source]),
+  };
 }
 
 // Conditionally wraps the layout body in the section's UI context

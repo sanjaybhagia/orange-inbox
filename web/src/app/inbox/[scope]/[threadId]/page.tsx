@@ -1,18 +1,11 @@
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { getAssignment } from "@/lib/assignments";
-import { getThreadDetail } from "@/lib/queries";
-import { listNotes } from "@/lib/thread-notes";
-import { markThreadRead } from "@/lib/threads-mutate";
-import {
-  getContactForUser,
-  getContactsLookup,
-  listThreadsForContactEmail,
-} from "@/lib/contacts";
+import { getThreadBundle } from "@/lib/thread-bundle";
+import { getContactForUser, listThreadsForContactEmail } from "@/lib/contacts";
 import { listIdentities } from "@/lib/identities";
-import ThreadView from "@/components/ThreadView";
 import ContactDetail from "@/components/ContactDetail";
-import MarkReadRefresh from "@/components/MarkReadRefresh";
+import ThreadPane from "@/components/ThreadPane";
 
 export default async function ScopedDetailPage({
   params,
@@ -40,30 +33,19 @@ export default async function ScopedDetailPage({
     );
   }
 
-  // Marking read runs alongside the load; it reports whether the thread was
-  // unread, which drives the sidebar refresh below.
-  const [detail, contacts, assignment, notes, wasUnread] = await Promise.all([
-    getThreadDetail(user.id, threadId),
-    getContactsLookup(user.id),
-    // Team workflow (#27): assignment + notes SSR'd alongside detail so the
-    // reader hydrates with the right state on first paint (no client flash).
-    getAssignment(threadId),
-    listNotes(threadId),
-    markThreadRead(user.id, threadId),
-  ]);
-  if (!detail) notFound();
+  // The thread itself is shown by ThreadPane in the browser, which also
+  // marks it read (POST /api/threads/<id>/read), so rendering this page has
+  // no side effects.
+  //
+  // A full page load (a bookmark, a notification, a new tab) gets the thread
+  // rendered into the HTML. Navigations and refreshes inside the app get only
+  // the shell: the browser either holds the thread already or fetches it
+  // while this response is on its way, and refreshes happen after every
+  // action, so loading the thread here each time would be wasted work.
+  const isDocumentRequest = (await headers()).get("sec-fetch-dest") === "document";
+  if (!isDocumentRequest) return <ThreadPane threadId={threadId} />;
 
-  return (
-    <>
-      {wasUnread && <MarkReadRefresh />}
-      <ThreadView
-        detail={detail}
-        mailboxId={detail.thread.mailbox_id}
-        contacts={contacts}
-        currentUserId={user.id}
-        assignment={assignment}
-        notes={notes}
-      />
-    </>
-  );
+  const bundle = await getThreadBundle(user.id, threadId);
+  if (!bundle) notFound();
+  return <ThreadPane threadId={threadId} initialBundle={bundle} />;
 }

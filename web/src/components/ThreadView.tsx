@@ -1,15 +1,20 @@
+"use client";
+
+import { useMemo } from "react";
 import type { AttachmentRow, ThreadDetail, ThreadMessage } from "@/lib/queries";
 import type { ContactsLookup } from "@/lib/contacts";
 import type { ThreadAssignment } from "@/lib/assignments";
 import type { ThreadNote } from "@/lib/thread-notes";
-import { formatFullDate, senderLabel } from "@/lib/format";
+import { senderLabel } from "@/lib/format";
 import { checkLookalike, type LookalikeFinding } from "@/lib/lookalike";
+import { defaultExpandedIds } from "@/lib/thread-expand";
 import { CircleCheck, Pin, ShieldAlert, ShieldCheck, TriangleAlert, UserCheck, UserRound } from "lucide-react";
 import ApplyLabelButton from "./ApplyLabelButton";
 import AttachmentPreview from "./AttachmentPreview";
 import Avatar from "./Avatar";
 import BackToListButton from "./BackToListButton";
 import ExecutableAttachment from "./ExecutableAttachment";
+import FullDate from "./FullDate";
 import MessageThread, { type MessageSummary } from "./MessageThread";
 import ReplySplitButton from "./ReplySplitButton";
 import RelativeTime from "./RelativeTime";
@@ -27,11 +32,14 @@ interface Props {
   // domain is a typo of a domain you actually correspond with).
   contacts: ContactsLookup;
   // Team workflow (#27). currentUserId for "Claim" vs "Reassign" rendering;
-  // assignment is the SSR'd snapshot (null when unassigned); notes is the
-  // SSR'd internal-notes list (empty array when no notes).
+  // assignment is the loaded snapshot (null when unassigned); notes is the
+  // internal-notes list (empty array when no notes).
   currentUserId: string;
   assignment: ThreadAssignment | null;
   notes: ThreadNote[];
+  // HTML bodies that arrived with the thread, by message id. Messages not in
+  // here fetch their body when they are shown.
+  html?: Record<string, string>;
 }
 
 export default function ThreadView({
@@ -41,8 +49,10 @@ export default function ThreadView({
   currentUserId,
   assignment,
   notes,
+  html,
 }: Props) {
   const { thread, messages } = detail;
+  const expandedByDefault = useMemo(() => defaultExpandedIds(messages), [messages]);
   const subject = messages[0]?.subject || thread.subject_normalized;
   const lastInbound = [...messages].reverse().find(m => m.direction === "inbound");
 
@@ -189,13 +199,14 @@ export default function ThreadView({
         threads everything is expanded and the toolbar is hidden.
       */}
       <MessageThread
-        defaultExpandedIds={defaultExpandedIds(messages)}
+        defaultExpandedIds={expandedByDefault}
         messages={messages.map(m => ({
           summary: summarizeMessage(m),
           full: (
             <MessageBlock
               m={m}
               contacts={contacts}
+              initialHtml={html?.[m.id]}
             />
           ),
         }))}
@@ -241,39 +252,24 @@ function Chip({
   );
 }
 
-// Default-expanded heuristic: short threads (≤2 messages) start fully open
-// — collapsing one of two messages is more friction than value. For longer
-// threads only the most-recent inbound message expands by default (the
-// thing the user most likely wants to read / reply to), matching Gmail.
-// If there's no inbound (e.g. a sent-only thread) we fall back to the last
-// message overall so the user still sees *something* without clicking. The
-// `?focus=<id>` override is layered on inside MessageThread once the URL
-// is available on the client.
-function defaultExpandedIds(messages: ThreadMessage[]): string[] {
-  if (messages.length === 0) return [];
-  if (messages.length <= 2) return messages.map(m => m.id);
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].direction === "inbound") return [messages[i].id];
-  }
-  return [messages[messages.length - 1].id];
-}
-
 function summarizeMessage(m: ThreadMessage): MessageSummary {
   return {
     id: m.id,
     senderText: senderLabel(m.from_addr, m.from_name),
     senderAddr: m.from_addr || "",
     snippet: (m.snippet || m.text_body || "").replace(/\s+/g, " ").trim(),
-    date: formatFullDate(m.date),
+    date: m.date,
   };
 }
 
 function MessageBlock({
   m,
   contacts,
+  initialHtml,
 }: {
   m: ThreadMessage;
   contacts: ContactsLookup;
+  initialHtml?: string;
 }) {
   const to = parseAddrs(m.to_json);
   const isOutbound = m.direction === "outbound";
@@ -331,7 +327,7 @@ function MessageBlock({
             </span>
             {auth && <AuthChip auth={auth} fromAddr={m.from_addr} />}
             <span className="ml-auto shrink-0 text-xs text-neutral-500 tabular-nums">
-              {formatFullDate(m.date)}
+              <FullDate ts={m.date} />
             </span>
           </div>
           <div className="truncate text-[13px] text-neutral-500" title={m.from_addr}>
@@ -374,6 +370,7 @@ function MessageBlock({
           messageId={m.id}
           inlineAttachments={inlineAtts.map(a => ({ id: a.id, cid: a.inline_cid! }))}
           fallback={m.text_body || m.snippet}
+          initialHtml={initialHtml}
         />
       ) : (
         <pre className="mt-4 whitespace-pre-wrap break-words font-sans text-[15px] leading-relaxed text-neutral-800 dark:text-neutral-200">

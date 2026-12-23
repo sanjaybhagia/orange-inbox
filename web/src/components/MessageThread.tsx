@@ -3,17 +3,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import Avatar from "./Avatar";
+import FullDate from "./FullDate";
 
 // One-liner summary used when a message is collapsed. The parent
-// (`ThreadView`) renders these server-side from the message rows so this
-// client component doesn't need to know anything about the message schema
-// beyond the four display fields below.
+// (`ThreadView`) builds these from the message rows so this component
+// doesn't need to know anything about the message schema beyond the display
+// fields below.
 export interface MessageSummary {
   id: string;
   senderText: string;
   senderAddr: string; // seeds the avatar colour
   snippet: string;
-  date: string; // pre-formatted (formatFullDate)
+  date: number; // unix seconds; formatted in the reader's time zone
 }
 
 interface Props {
@@ -151,7 +152,7 @@ function CollapsibleMessage({
                 {summary.senderText}
               </span>
               <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
-                {summary.date}
+                <FullDate ts={summary.date} />
               </span>
             </div>
             <div className="truncate text-[13px] text-neutral-500">

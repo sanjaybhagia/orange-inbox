@@ -2,7 +2,15 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ThreadListItem } from "@/lib/queries";
 import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
 import { Archive, Check, ListChecks, MailOpen, RotateCcw, Star, Tag, Trash2, X } from "lucide-react";
@@ -10,13 +18,41 @@ import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
 import LabelChip from "./LabelChip";
+import { useReader } from "./Reader";
 import UndoToast from "./UndoToast";
+import {
+  isLocallyRead,
+  prefetchBundles,
+  reconcileLocallyRead,
+  reconcileWithList,
+  useLocallyReadVersion,
+} from "@/lib/thread-store";
 
 interface Props {
   threads: ThreadListItem[];
   scope: string;
   activeThreadId?: string;
   showDomain: boolean;
+  // Date-group label for each thread, in list order, as worked out on the
+  // server, and the server's clock at that moment. Used only for the first
+  // render in the browser; see useHydrated.
+  serverBuckets?: string[];
+  serverNow?: number;
+}
+
+// False while the server-rendered HTML is being taken over by React, true
+// from then on. Dates depend on the reader's time zone and locale, which the
+// server does not know, so anything date-based renders in a server-agreed
+// form first and switches to local time once this turns true. Without that
+// the first browser render disagrees with the HTML and React throws the
+// whole page away and builds it again.
+const subscribeNever = () => () => {};
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false,
+  );
 }
 
 interface AppliableLabel {
@@ -32,12 +68,17 @@ const SWIPE_THRESHOLD_PX = 80;
 const SWIPE_MAX_VERTICAL_PX = 30;
 const SWIPE_UNDO_SECONDS = 5;
 
-// sessionStorage key prefix for thread-list scroll memory. We key on
-// scope+pathname+search so each filtered view (e.g. ?view=quiet_humans) has
-// its own remembered scroll position. The detail page lives under the same
-// scope path, so coming back to the list naturally restores its position.
+// sessionStorage key prefix for thread-list scroll memory. We key on the
+// list's own path (scope, without any open thread) plus search, so each
+// filtered view (e.g. ?view=quiet_humans) has its own remembered scroll
+// position and opening a thread does not change the key.
 const SCROLL_KEY_PREFIX = "orange-inbox:threadlist-scroll:";
 const SCROLL_SAVE_DEBOUNCE_MS = 120;
+
+// Threads loaded into memory as soon as the list arrives, from the top. The
+// rest are loaded as they scroll near the viewport, or on hover/touch.
+const EAGER_PRELOAD_ROWS = 30;
+const PRELOAD_SCROLL_THROTTLE_MS = 150;
 
 // Default cadence for follow-up (issue #26 + sub-day support via
 // migration 0051). Kept in sync with listDueFollowups' defaultMinutes
@@ -45,10 +86,32 @@ const SCROLL_SAVE_DEBOUNCE_MS = 120;
 // "this thread is due" check.
 const DEFAULT_FOLLOWUP_MINUTES = 4 * 1440;
 
-export default function ThreadList({ threads: rawThreads, scope, activeThreadId, showDomain }: Props) {
+export default function ThreadList({
+  threads: rawThreads,
+  scope,
+  activeThreadId,
+  showDomain,
+  serverBuckets,
+  serverNow,
+}: Props) {
   const router = useRouter();
+  const hydrated = useHydrated();
   const searchParams = useSearchParams();
   const pathname = usePathname();
+  const reader = useReader();
+  const readerEnabled = reader.enabled;
+  // Re-render when a thread is opened so its row stops showing as unread.
+  useLocallyReadVersion();
+
+  // Keep the in-memory threads in step with the list. Cached copies that no
+  // longer match their row are dropped, then the top of the list is loaded
+  // so opening one of those threads needs no request.
+  useEffect(() => {
+    if (!readerEnabled) return;
+    reconcileWithList(rawThreads, { inTrash: scope === "trash" });
+    reconcileLocallyRead();
+    prefetchBundles(rawThreads.slice(0, EAGER_PRELOAD_ROWS).map(t => t.id));
+  }, [rawThreads, scope, readerEnabled]);
   // Optimistic-archive UX. We add a thread id to the shared dismissed set
   // the moment the user archives (or bulk-archives/deletes) so the row
   // disappears immediately instead of waiting on the server roundtrip and
@@ -127,19 +190,24 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   }, [scope, clearDismissed]);
 
   // Scroll memory — the <ul> is the scroller. We persist its scrollTop to
-  // sessionStorage keyed by the current pathname+search so navigating into a
+  // sessionStorage keyed by the list's path+search so navigating into a
   // thread and back restores position without bleeding across mailboxes or
   // triage tabs.
   const listRef = useRef<HTMLUListElement>(null);
+  // "/inbox/<scope>", with or without a thread open.
+  const listPath = useMemo(() => pathname.split("/").slice(0, 3).join("/"), [pathname]);
+  const threadOpen = pathname !== listPath;
   const scrollKey = useMemo(
-    () => `${SCROLL_KEY_PREFIX}${pathname}?${searchParams.toString()}`,
-    [pathname, searchParams],
+    () => `${SCROLL_KEY_PREFIX}${listPath}?${searchParams.toString()}`,
+    [listPath, searchParams],
   );
 
   // Restore on mount / whenever the scroll key changes (e.g. user toggles
-  // triage tab, which swaps the scope filter and remounts threads). Done in
-  // a layout-friendly effect so the user doesn't see a flash at top.
+  // triage tab, which swaps the scope filter and remounts threads), and on
+  // coming back from a thread (on a phone the list is hidden meanwhile and
+  // loses its position). Opening a thread leaves the list where it is.
   useEffect(() => {
+    if (threadOpen) return;
     const el = listRef.current;
     if (!el) return;
     try {
@@ -153,7 +221,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
     } catch {
       // sessionStorage may throw in private mode / quota — best effort only.
     }
-  }, [scrollKey]);
+  }, [scrollKey, threadOpen]);
 
   // Debounced save on scroll. We attach the listener via the effect (rather
   // than React's onScroll prop) so we can rebind cleanly when the key changes
@@ -166,18 +234,68 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         try {
-          if (el) sessionStorage.setItem(scrollKey, String(el.scrollTop));
+          // A hidden list (phone, thread open) reports 0; don't record that.
+          if (el && el.offsetParent !== null) {
+            sessionStorage.setItem(scrollKey, String(el.scrollTop));
+          }
         } catch {
           // Ignore — see note above.
         }
       }, SCROLL_SAVE_DEBOUNCE_MS);
+    }
+    // A tap on a row right after a flick would otherwise beat the debounce
+    // and leave an older position saved; record it before the row opens.
+    function onClick() {
+      try {
+        if (el && el.offsetParent !== null) {
+          sessionStorage.setItem(scrollKey, String(el.scrollTop));
+        }
+      } catch {
+        // Ignore — see note above.
+      }
+    }
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("click", onClick, true);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("click", onClick, true);
+      if (timer) clearTimeout(timer);
+    };
+  }, [scrollKey]);
+
+  // Load threads into memory as they scroll near the viewport, so rows past
+  // the eagerly loaded top of the list also open without a request.
+  const hasRows = rawThreads.length > 0;
+  useEffect(() => {
+    if (!readerEnabled || !hasRows) return;
+    const el = listRef.current;
+    if (!el) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    function onScroll() {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (!el) return;
+        const view = el.getBoundingClientRect();
+        if (view.height === 0) return;
+        const ids: string[] = [];
+        for (const row of el.querySelectorAll<HTMLElement>("li[data-thread-id]")) {
+          const r = row.getBoundingClientRect();
+          // The viewport plus one more screen below it.
+          if (r.bottom >= view.top && r.top <= view.bottom + view.height) {
+            const id = row.dataset.threadId;
+            if (id) ids.push(id);
+          }
+        }
+        prefetchBundles(ids);
+      }, PRELOAD_SCROLL_THROTTLE_MS);
     }
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       el.removeEventListener("scroll", onScroll);
       if (timer) clearTimeout(timer);
     };
-  }, [scrollKey]);
+  }, [readerEnabled, hasRows]);
 
   const [rawSelected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -401,11 +519,15 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
   // the same "today".
   const groups = useMemo(() => {
     const now = Date.now();
+    const serverLabels =
+      !hydrated && serverBuckets
+        ? new Map(rawThreads.map((t, i) => [t.id, serverBuckets[i]]))
+        : null;
     const out: { label: string; items: ThreadListItem[] }[] = [];
     // Group `renderThreads` (not the logical `threads`) so a row mid-exit keeps
     // its place in its date bucket while it collapses.
     for (const t of renderThreads) {
-      const label = dateBucket(t.last_message_at, now);
+      const label = serverLabels?.get(t.id) ?? dateBucket(t.last_message_at, now);
       const last = out[out.length - 1];
       if (last && last.label === label) {
         last.items.push(t);
@@ -414,7 +536,7 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
       }
     }
     return out;
-  }, [renderThreads]);
+  }, [renderThreads, hydrated, serverBuckets, rawThreads]);
 
   // Flat position of each rendered row, used to stagger the entrance animation.
   const orderIndex = useMemo(() => {
@@ -560,7 +682,10 @@ export default function ThreadList({ threads: rawThreads, scope, activeThreadId,
                   thread={t}
                   scope={scope}
                   showDomain={showDomain}
-                  isActive={activeThreadId === t.id}
+                  isActive={(activeThreadId ?? reader.activeThreadId) === t.id}
+                  readHere={isLocallyRead(t.id)}
+                  localTime={hydrated}
+                  serverNow={serverNow}
                   isSelected={selected.has(t.id)}
                   selectionMode={selected.size > 0}
                   isExiting={dismissed.isDismissed(t.id)}
@@ -602,6 +727,13 @@ interface ThreadRowProps {
   scope: string;
   showDomain: boolean;
   isActive: boolean;
+  // Opened in this session, before the server has confirmed it as read.
+  readHere: boolean;
+  // False for the first render in the browser, when dates must match the
+  // server's HTML: the row then shows no date and measures against the
+  // server's clock.
+  localTime: boolean;
+  serverNow?: number;
   isSelected: boolean;
   selectionMode: boolean;
   // True once the thread is optimistically dismissed (archived/deleted). The
@@ -624,6 +756,9 @@ function ThreadRow({
   scope,
   showDomain,
   isActive,
+  readHere,
+  localTime,
+  serverNow,
   isSelected,
   selectionMode,
   isExiting,
@@ -632,6 +767,7 @@ function ThreadRow({
   onToggleSelect,
   onSwipeArchive,
 }: ThreadRowProps) {
+  const reader = useReader();
   // Once exiting, schedule the actual removal. Timer-based (not animationend)
   // so reduced-motion users — whose collapse animation is suppressed — still
   // get the row dropped. Cancels if the dismissal is undone before it fires.
@@ -643,7 +779,7 @@ function ThreadRow({
   }, [isExiting, t.id, onExited]);
   const sender = senderLabel(t.last_from_addr, t.last_from_name);
   const subject = t.last_subject || "(no subject)";
-  const isUnread = t.unread_count > 0;
+  const isUnread = t.unread_count > 0 && !readHere;
   const avatarSeed = t.last_from_addr || sender;
   // Per-sender color flair (issue #48). The hue is hashed from the canonical
   // email so the same sender stays the same color even when their display
@@ -666,7 +802,7 @@ function ThreadRow({
       : null;
   const waitingMinutes =
     followUpThresholdMinutes !== null
-      ? Math.floor((Date.now() / 1000 - t.last_message_at) / 60)
+      ? Math.floor(((localTime ? Date.now() : serverNow ?? Date.now()) / 1000 - t.last_message_at) / 60)
       : 0;
   // Floor display in days for the badge label (UI doesn't need
   // sub-day precision — a sub-day-cadence thread that crosses the
@@ -696,6 +832,8 @@ function ThreadRow({
     const t0 = e.touches[0];
     startRef.current = { x: t0.clientX, y: t0.clientY };
     setAnimating(false);
+    // A finger on the row is the earliest sign it may be opened.
+    if (reader.enabled) reader.warm(t.id);
     longPressFired.current = false;
     cancelLongPress();
     longPressTimer.current = setTimeout(() => {
@@ -841,6 +979,12 @@ function ThreadRow({
           <Link
             data-thread-row
             href={`/inbox/${encodeURIComponent(scope)}/${t.id}`}
+            // The reader shows threads from memory; the router has nothing
+            // to preload for a row.
+            prefetch={reader.enabled ? false : undefined}
+            onPointerEnter={e => {
+              if (reader.enabled && e.pointerType === "mouse") reader.warm(t.id);
+            }}
             onClick={e => {
               if (longPressFired.current) {
                 longPressFired.current = false;
@@ -851,6 +995,21 @@ function ThreadRow({
               if (selectionMode) {
                 e.preventDefault();
                 onToggleSelect(!isSelected, e.shiftKey);
+                return;
+              }
+              // A plain click opens the thread in place, with no server
+              // round trip. Modified clicks (new tab, new window) are left
+              // to the browser.
+              if (
+                reader.enabled &&
+                e.button === 0 &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey
+              ) {
+                e.preventDefault();
+                reader.open(t.id);
               }
             }}
             onContextMenu={e => {
@@ -895,7 +1054,7 @@ function ThreadRow({
                 {showDomain && t.domain_name && (
                   <span className="font-normal text-neutral-400">{projectName(t.domain_name)} · </span>
                 )}
-                {formatThreadDate(t.last_message_at)}
+                {localTime ? formatThreadDate(t.last_message_at) : ""}
               </span>
             </div>
             <div className="mt-0.5 flex items-center gap-2 min-w-0">

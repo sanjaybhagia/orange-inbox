@@ -8,6 +8,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import {
+  loadHtml,
+  peekFrameHeight,
+  peekHtml,
+  rememberFrameHeight,
+} from "@/lib/thread-store";
 
 interface InlineAttachment {
   id: string;
@@ -22,6 +28,9 @@ interface Props {
   inlineAttachments: InlineAttachment[];
   // Plain-text fallback shown while the HTML is loading or if it fails.
   fallback: string | null;
+  // The body, when it arrived with the thread. Without it the body is taken
+  // from the in-memory cache, or fetched.
+  initialHtml?: string;
 }
 
 const themeStorageKey = (messageId: string) => `email-theme:${messageId}`;
@@ -122,9 +131,9 @@ function useRemoteImagePolicy(): RemoteImagePolicy {
 // Renders email HTML inside a sandboxed iframe.
 //
 // Security model:
-//  - The HTML is fetched as text via /api/messages/{id}/html, then injected
-//    via the `srcdoc` attribute. We never use dangerouslySetInnerHTML on
-//    email HTML.
+//  - The HTML arrives as text (with the thread, or from
+//    /api/messages/{id}/html), then is injected via the `srcdoc` attribute.
+//    We never use dangerouslySetInnerHTML on email HTML.
 //  - The iframe sandbox excludes `allow-scripts`, so inline JS in the email
 //    cannot run. We DO include `allow-same-origin` so the parent can read
 //    contentDocument.scrollHeight and grow the iframe to fit content — this
@@ -143,10 +152,19 @@ function useRemoteImagePolicy(): RemoteImagePolicy {
 //  - Quoted reply history (Gmail / Outlook / nested blockquotes) is wrapped
 //    in <details class="orange-quote"> so the iframe collapses it without
 //    needing JS in the sandbox.
-export default function MessageHtmlFrame({ messageId, inlineAttachments, fallback }: Props) {
-  const [rawHtml, setRawHtml] = useState<string | null>(null);
+export default function MessageHtmlFrame({
+  messageId,
+  inlineAttachments,
+  fallback,
+  initialHtml,
+}: Props) {
+  const [rawHtml, setRawHtml] = useState<string | null>(
+    () => initialHtml ?? peekHtml(messageId) ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
-  const [height, setHeight] = useState<number>(480);
+  // A message shown before reopens at the height it was measured at, instead
+  // of starting at the default and growing.
+  const [height, setHeight] = useState<number>(() => peekFrameHeight(messageId) ?? 480);
   // Per-message override: when true the user clicked "Show images" on a
   // blocked message and we render this view as if the policy were "allow".
   const [revealRemoteImages, setRevealRemoteImages] = useState(false);
@@ -160,28 +178,22 @@ export default function MessageHtmlFrame({ messageId, inlineAttachments, fallbac
   const remoteImagePolicy = useRemoteImagePolicy();
   const effectivePolicy: RemoteImagePolicy = revealRemoteImages ? "allow" : remoteImagePolicy;
 
+  const needsFetch = rawHtml === null;
   useEffect(() => {
+    if (!needsFetch) return;
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/messages/${messageId}/html`, {
-          credentials: "include",
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const text = await res.text();
-        if (cancelled) return;
-        setRawHtml(text);
-      } catch (e) {
-        if (cancelled) return;
-        setError(e instanceof Error ? e.message : String(e));
-      }
-    })();
+    loadHtml(messageId).then(
+      text => {
+        if (!cancelled) setRawHtml(text);
+      },
+      e => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [messageId]);
+  }, [messageId, needsFetch]);
 
   const { srcdoc, blockedCount } = useMemo(() => {
     if (rawHtml === null) return { srcdoc: null, blockedCount: 0 };
@@ -210,7 +222,10 @@ export default function MessageHtmlFrame({ messageId, inlineAttachments, fallbac
           Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0),
           4000,
         );
-        if (h > 0) setHeight(h);
+        if (h > 0) {
+          setHeight(h);
+          rememberFrameHeight(messageId, h);
+        }
       } catch {
         /* Should not happen with allow-same-origin, but fall back gracefully. */
       }
@@ -220,6 +235,7 @@ export default function MessageHtmlFrame({ messageId, inlineAttachments, fallbac
       try {
         const doc = el.contentDocument;
         if (doc?.body && "ResizeObserver" in window) {
+          ro?.disconnect();
           ro = new ResizeObserver(measure);
           ro.observe(doc.body);
         }
@@ -228,11 +244,19 @@ export default function MessageHtmlFrame({ messageId, inlineAttachments, fallbac
       }
     };
     el.addEventListener("load", onLoad);
+    // A body rendered from memory can finish loading before this effect runs,
+    // in which case the load event has already been and gone.
+    try {
+      const doc = el.contentDocument;
+      if (doc && doc.URL === "about:srcdoc" && doc.readyState === "complete") onLoad();
+    } catch {
+      /* wait for the load event */
+    }
     return () => {
       el.removeEventListener("load", onLoad);
       ro?.disconnect();
     };
-  }, [srcdoc]);
+  }, [srcdoc, messageId]);
 
   function toggleTheme() {
     const key = themeStorageKey(messageId);

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { shallowPush } from "@/lib/thread-store";
+import { useReader } from "./Reader";
 
 // Gmail/Superhuman-style keyboard shortcuts for the inbox UI.
 //
@@ -30,6 +32,7 @@ export default function KeyboardShortcuts() {
   const chordRef = useRef<{ key: string; expires: number } | null>(null);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
+  const readerEnabled = useReader().enabled;
 
   useEffect(() => {
     function listEl(): HTMLLIElement[] {
@@ -181,7 +184,11 @@ export default function KeyboardShortcuts() {
             const parts = (pathnameRef.current ?? "").split("/").filter(Boolean);
             // ["inbox", scope, threadId]
             if (parts.length >= 3 && parts[0] === "inbox") {
-              router.push(`/${parts[0]}/${parts[1]}`);
+              const listHref = `/${parts[0]}/${parts[1]}`;
+              // In the mail views the list is already on screen; only the
+              // address needs to change.
+              if (readerEnabled) shallowPush(listHref);
+              else router.push(listHref);
               clearSelection();
               e.preventDefault();
             }
@@ -252,7 +259,7 @@ export default function KeyboardShortcuts() {
     return () => {
       document.removeEventListener("keydown", handleKey);
     };
-  }, [router]);
+  }, [router, readerEnabled]);
 
   // The command palette's "Show keyboard shortcuts" action dispatches this
   // event. The cheat sheet lives as a Help section (not a modal), so route
