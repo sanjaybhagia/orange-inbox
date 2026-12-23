@@ -1,3 +1,4 @@
+import type { ServerTiming } from "./server-timing";
 import { getDb, getEnv } from "./db";
 import type { AttachmentRow, ThreadDetail, ThreadMessage } from "./queries";
 import type { ThreadAssignment } from "./assignments";
@@ -67,7 +68,7 @@ type NoteRow = ThreadNote;
 export async function getThreadBundles(
   userId: string,
   threadIds: string[],
-  opts: { inlineHtml?: boolean } = {},
+  opts: { inlineHtml?: boolean; timing?: ServerTiming } = {},
 ): Promise<Map<string, ThreadBundle>> {
   const out = new Map<string, ThreadBundle>();
   const ids = Array.from(new Set(threadIds)).slice(0, BUNDLE_BATCH_MAX);
@@ -76,6 +77,7 @@ export async function getThreadBundles(
   const db = getDb();
   const marks = ids.map(() => "?").join(",");
 
+  const batchStartedAt = Date.now();
   const [headRes, messageRes, attachmentRes, assignmentRes, noteRes] = await db.batch([
     db
       .prepare(
@@ -153,6 +155,8 @@ export async function getThreadBundles(
       .bind(userId, ...ids),
   ]);
 
+  opts.timing?.add("db", Date.now() - batchStartedAt);
+
   const heads = (headRes.results ?? []) as unknown as HeadRow[];
   if (heads.length === 0) return out;
   // The head query is the authority on which threads the caller may see.
@@ -224,6 +228,7 @@ export async function getThreadBundles(
       }
     }
   }
+  const bodiesStartedAt = Date.now();
   const htmlLookup = Promise.all(
     htmlWanted.map(async ({ messageId, key }) => {
       try {
@@ -243,7 +248,15 @@ export async function getThreadBundles(
     }),
   );
 
-  const [senderMap, htmlEntries] = await Promise.all([senderLookup, htmlLookup]);
+  const [senderMap, htmlEntries] = await Promise.all([
+    senderLookup,
+    htmlLookup.then(entries => {
+      if (htmlWanted.length > 0) {
+        opts.timing?.add("storage", Date.now() - bodiesStartedAt, `${htmlWanted.length} bodies`);
+      }
+      return entries;
+    }),
+  ]);
   const htmlByMessage = new Map<string, string>();
   for (const e of htmlEntries) if (e) htmlByMessage.set(e[0], e[1]);
 
