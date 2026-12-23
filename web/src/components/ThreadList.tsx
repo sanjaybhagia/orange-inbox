@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -18,7 +19,7 @@ import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
 import EmptyState from "./EmptyState";
 import LabelChip from "./LabelChip";
-import { useReader } from "./Reader";
+import { useActiveThreadId, useReader } from "./Reader";
 import UndoToast from "./UndoToast";
 import {
   isLocallyRead,
@@ -75,9 +76,10 @@ const SWIPE_UNDO_SECONDS = 5;
 const SCROLL_KEY_PREFIX = "orange-inbox:threadlist-scroll:";
 const SCROLL_SAVE_DEBOUNCE_MS = 120;
 
-// Threads loaded into memory as soon as the list arrives, from the top. The
-// rest are loaded as they scroll near the viewport, or on hover/touch.
-const EAGER_PRELOAD_ROWS = 30;
+// Threads loaded into memory as soon as the list arrives, from the top: a
+// whole page of the list. Anything beyond is loaded as it scrolls near the
+// viewport, or on hover/touch.
+const EAGER_PRELOAD_ROWS = 100;
 const PRELOAD_SCROLL_THROTTLE_MS = 150;
 
 // Default cadence for follow-up (issue #26 + sub-day support via
@@ -100,6 +102,7 @@ export default function ThreadList({
   const pathname = usePathname();
   const reader = useReader();
   const readerEnabled = reader.enabled;
+  const readerThreadId = useActiveThreadId();
   // Re-render when a thread is opened so its row stops showing as unread.
   useLocallyReadVersion();
 
@@ -538,6 +541,23 @@ export default function ThreadList({
     return out;
   }, [renderThreads, hydrated, serverBuckets, rawThreads]);
 
+  // Rows are memoized so that opening a thread re-renders two of them (the
+  // one left and the one entered) rather than the whole list. That needs the
+  // callbacks they receive to keep their identity, so the rows get these
+  // fixed wrappers, which call whatever the latest render defined.
+  const rowHandlers = useRef({ toggleOne, archiveOneFromSwipe });
+  useEffect(() => {
+    rowHandlers.current = { toggleOne, archiveOneFromSwipe };
+  });
+  const onRowToggleSelect = useCallback(
+    (id: string, on: boolean, range?: boolean) => rowHandlers.current.toggleOne(id, on, range),
+    [],
+  );
+  const onRowSwipeArchive = useCallback(
+    (id: string) => rowHandlers.current.archiveOneFromSwipe(id),
+    [],
+  );
+
   // Flat position of each rendered row, used to stagger the entrance animation.
   const orderIndex = useMemo(() => {
     const m = new Map<string, number>();
@@ -682,7 +702,7 @@ export default function ThreadList({
                   thread={t}
                   scope={scope}
                   showDomain={showDomain}
-                  isActive={(activeThreadId ?? reader.activeThreadId) === t.id}
+                  isActive={(activeThreadId ?? readerThreadId) === t.id}
                   readHere={isLocallyRead(t.id)}
                   localTime={hydrated}
                   serverNow={serverNow}
@@ -691,8 +711,8 @@ export default function ThreadList({
                   isExiting={dismissed.isDismissed(t.id)}
                   enterIndex={orderIndex.get(t.id) ?? 0}
                   onExited={onExited}
-                  onToggleSelect={(on, range) => toggleOne(t.id, on, range)}
-                  onSwipeArchive={() => archiveOneFromSwipe(t.id)}
+                  onToggleSelect={onRowToggleSelect}
+                  onSwipeArchive={onRowSwipeArchive}
                 />
               ))}
             </Fragment>
@@ -742,8 +762,8 @@ interface ThreadRowProps {
   // Flat position in the list, used to stagger the entrance animation.
   enterIndex: number;
   onExited: (id: string) => void;
-  onToggleSelect: (on: boolean, range?: boolean) => void;
-  onSwipeArchive: () => void;
+  onToggleSelect: (id: string, on: boolean, range?: boolean) => void;
+  onSwipeArchive: (id: string) => void;
 }
 
 // Hold this long on a row (touch) to start selecting. iOS never fires
@@ -751,7 +771,7 @@ interface ThreadRowProps {
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP_PX = 10;
 
-function ThreadRow({
+const ThreadRow = memo(function ThreadRow({
   thread: t,
   scope,
   showDomain,
@@ -839,7 +859,7 @@ function ThreadRow({
     longPressTimer.current = setTimeout(() => {
       longPressTimer.current = null;
       longPressFired.current = true;
-      onToggleSelect(!isSelected);
+      onToggleSelect(t.id, !isSelected);
       navigator.vibrate?.(10);
     }, LONG_PRESS_MS);
   }
@@ -880,7 +900,7 @@ function ThreadRow({
       setDragX(-window.innerWidth);
       setTimeout(() => {
         setDragX(0);
-        onSwipeArchive();
+        onSwipeArchive(t.id);
       }, 150);
     } else {
       setDragX(0);
@@ -949,7 +969,7 @@ function ThreadRow({
                 longPressFired.current = false;
                 return;
               }
-              onToggleSelect(!isSelected, e.shiftKey);
+              onToggleSelect(t.id, !isSelected, e.shiftKey);
             }}
             aria-pressed={isSelected}
             aria-label={isSelected ? `Deselect ${sender}` : `Select ${sender}`}
@@ -985,6 +1005,23 @@ function ThreadRow({
             onPointerEnter={e => {
               if (reader.enabled && e.pointerType === "mouse") reader.warm(t.id);
             }}
+            onPointerDown={e => {
+              // A plain left press is a click about to complete: have the
+              // reader build the thread now. Touch is left out, since a
+              // finger going down is as likely a scroll.
+              if (
+                reader.enabled &&
+                e.pointerType === "mouse" &&
+                e.button === 0 &&
+                !selectionMode &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey
+              ) {
+                reader.press(t.id);
+              }
+            }}
             onClick={e => {
               if (longPressFired.current) {
                 longPressFired.current = false;
@@ -994,7 +1031,7 @@ function ThreadRow({
               // In selection mode a tap toggles the row instead of opening it.
               if (selectionMode) {
                 e.preventDefault();
-                onToggleSelect(!isSelected, e.shiftKey);
+                onToggleSelect(t.id, !isSelected, e.shiftKey);
                 return;
               }
               // A plain click opens the thread in place, with no server
@@ -1021,7 +1058,7 @@ function ThreadRow({
               }
               if (!selectionMode) {
                 e.preventDefault();
-                onToggleSelect(true);
+                onToggleSelect(t.id, true);
               }
             }}
             style={{
@@ -1104,7 +1141,7 @@ function ThreadRow({
       </div>
     </li>
   );
-}
+});
 
 // "kumbaa.app" -> "Kumbaa". The project name reads better than a raw domain
 // on a phone-width row; the full address is one tap away in the thread.

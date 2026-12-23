@@ -1,9 +1,17 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef } from "react";
-import { usePathname, useSelectedLayoutSegment } from "next/navigation";
+import { Activity, createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { usePathname, useRouter, useSelectedLayoutSegment } from "next/navigation";
 import type { ContactsLookup } from "@/lib/contacts";
-import { loadBundle, shallowPush, threadIdFromPath } from "@/lib/thread-store";
+import {
+  loadBundle,
+  serverAgeMs,
+  setPressedThread,
+  shallowPush,
+  threadIdFromPath,
+  usePressedThread,
+  usePushedPath,
+} from "@/lib/thread-store";
 import ThreadPane from "./ThreadPane";
 
 // The reading pane, driven from the browser.
@@ -15,6 +23,10 @@ import ThreadPane from "./ThreadPane";
 // history.pushState; ReaderPane sees the new path and renders the thread from
 // memory. Direct loads and links from elsewhere (search, notifications) still
 // go through the server page, which renders the same ThreadPane.
+//
+// Nothing in the context below changes when a thread is opened; the thread in
+// view comes from useActiveThreadId(). That keeps an open from re-rendering
+// every row of the list.
 
 // Address-book lookup in a shape that can cross from the server layout to
 // this client provider.
@@ -28,8 +40,6 @@ interface ReaderApi {
   // rows then behave as ordinary links.
   enabled: boolean;
   scope: string;
-  // Thread in the address bar, or null on the list itself.
-  activeThreadId: string | null;
   contacts: ContactsLookup;
   currentUserId: string;
   // Changes each time the server re-renders the layout (router.refresh()).
@@ -37,6 +47,9 @@ interface ReaderApi {
   open: (threadId: string) => void;
   // Start loading a thread the user is about to open.
   warm: (threadId: string) => void;
+  // The mouse button went down on a thread's row: build it out of sight so
+  // the click that follows only has to reveal it.
+  press: (threadId: string) => void;
   openedHere: (threadId: string) => boolean;
 }
 
@@ -49,18 +62,33 @@ const EMPTY_CONTACTS: ContactsLookup = {
 const ReaderContext = createContext<ReaderApi>({
   enabled: false,
   scope: "all",
-  activeThreadId: null,
   contacts: EMPTY_CONTACTS,
   currentUserId: "",
   epoch: 0,
   open: () => {},
   warm: () => {},
+  press: () => {},
   openedHere: () => false,
 });
 
 export function useReader(): ReaderApi {
   return useContext(ReaderContext);
 }
+
+// Thread in the address bar, or null on the list itself. Follows a click in
+// the list at once, ahead of the router (see usePushedPath).
+export function useActiveThreadId(): string | null {
+  const { enabled } = useReader();
+  const pathname = usePathname();
+  const pushed = usePushedPath();
+  return enabled ? threadIdFromPath(pushed ?? pathname) : null;
+}
+
+// A list older than this when it comes on screen is asked for again.
+const STALE_LIST_MS = 5_000;
+// Floor between two such refreshes, whatever the clocks say.
+const MIN_REFRESH_GAP_MS = 3_000;
+let lastStaleRefresh = 0;
 
 export function ReaderProvider({
   enabled,
@@ -77,8 +105,22 @@ export function ReaderProvider({
   epoch: number;
   children: React.ReactNode;
 }) {
-  const pathname = usePathname();
-  const activeThreadId = enabled ? threadIdFromPath(pathname) : null;
+  const router = useRouter();
+
+  // The sidebar's links are fetched ahead of time, so switching mailbox shows
+  // a copy of the list from the router's cache, which can be a few minutes
+  // old. Show it, then ask the server for the current one.
+  useEffect(() => {
+    if (!enabled) return;
+    if (serverAgeMs(epoch) < STALE_LIST_MS) return;
+    const now = Date.now();
+    if (now - lastStaleRefresh < MIN_REFRESH_GAP_MS) return;
+    lastStaleRefresh = now;
+    router.refresh();
+  }, [enabled, scope, epoch, router]);
+
+  // A thread built ahead of a click belongs to this list; drop it with it.
+  useEffect(() => () => setPressedThread(null), []);
 
   const lookup = useMemo<ContactsLookup>(() => {
     const emails = new Set(contacts.emails);
@@ -102,11 +144,18 @@ export function ReaderProvider({
       opened.current.add(threadId);
       void loadBundle(threadId);
       shallowPush(`/inbox/${encodeURIComponent(scope)}/${threadId}`);
+      // Whatever was being built ahead of this click has served its purpose
+      // (or was for a row the user moved off).
+      setPressedThread(null);
     },
     [scope],
   );
   const warm = useCallback((threadId: string) => {
     void loadBundle(threadId);
+  }, []);
+  const press = useCallback((threadId: string) => {
+    void loadBundle(threadId);
+    setPressedThread(threadId);
   }, []);
   const openedHere = useCallback((threadId: string) => opened.current.has(threadId), []);
 
@@ -114,15 +163,15 @@ export function ReaderProvider({
     () => ({
       enabled,
       scope,
-      activeThreadId,
       contacts: lookup,
       currentUserId,
       epoch,
       open,
       warm,
+      press,
       openedHere,
     }),
-    [enabled, scope, activeThreadId, lookup, currentUserId, epoch, open, warm, openedHere],
+    [enabled, scope, lookup, currentUserId, epoch, open, warm, press, openedHere],
   );
 
   return <ReaderContext.Provider value={api}>{children}</ReaderContext.Provider>;
@@ -139,6 +188,8 @@ export function ReaderPane({
   children: React.ReactNode;
 }) {
   const reader = useReader();
+  const id = useActiveThreadId();
+  const pressed = usePressedThread();
   // The thread the router's own tree is on (null on the list page). After a
   // pushState this lags behind the address bar, which is the point: it says
   // whether `children` is the server-rendered page for the thread in view.
@@ -146,16 +197,32 @@ export function ReaderPane({
 
   if (!reader.enabled) return <>{children}</>;
 
-  const id = reader.activeThreadId;
-  if (!id) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-sm text-neutral-500">
-        {placeholder}
-      </div>
-    );
-  }
   // Reached by a full page load or a router navigation: the server page is
   // for this thread, so show it.
-  if (routedThreadId === id && !reader.openedHere(id)) return <>{children}</>;
-  return <ThreadPane key={id} threadId={id} />;
+  const serverPage = id !== null && routedThreadId === id && !reader.openedHere(id);
+
+  // Threads this pane renders itself: the one in view, and the one a mouse
+  // button is down on, kept hidden until the click lands. They share one
+  // keyed list, so the pressed thread becomes the visible one without being
+  // built a second time.
+  const panes: string[] = [];
+  if (id !== null && !serverPage) panes.push(id);
+  if (pressed !== null && pressed !== id) panes.push(pressed);
+
+  return (
+    <>
+      {id === null ? (
+        <div className="flex-1 flex items-center justify-center text-sm text-neutral-500">
+          {placeholder}
+        </div>
+      ) : serverPage ? (
+        children
+      ) : null}
+      {panes.map(threadId => (
+        <Activity key={threadId} mode={threadId === id ? "visible" : "hidden"}>
+          <ThreadPane threadId={threadId} />
+        </Activity>
+      ))}
+    </>
+  );
 }

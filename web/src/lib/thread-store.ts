@@ -20,7 +20,8 @@ import type { ThreadListItem } from "./queries";
 
 // Kept in step with BUNDLE_BATCH_MAX on the server (12).
 const BATCH_SIZE = 10;
-const MAX_PARALLEL_BATCHES = 2;
+// Enough for a whole page of the list (50 rows) to load in one wave.
+const MAX_PARALLEL_BATCHES = 5;
 const MAX_CACHED_THREADS = 200;
 
 const bundles = new Map<string, ThreadBundle>();
@@ -376,10 +377,84 @@ export function threadIdFromPath(pathname: string | null): string | null {
   return id;
 }
 
-// Change the address without asking the server for anything. Next.js keeps
-// usePathname() in step with history.pushState, so components that read the
-// path re-render as if a navigation had happened.
+// Change the address without asking the server for anything.
+//
+// Next.js keeps usePathname() in step with history.pushState, but it does so
+// in a transition, which React renders at low priority a frame or so later.
+// The pushed path is therefore also published here straight away, so the
+// reader and the list can render inside the same task as the click.
+let pushedPath: string | null = null;
+const pathListeners = new Set<() => void>();
+function notifyPath() {
+  for (const l of pathListeners) l();
+}
+let listeningForPop = false;
+function subscribePath(cb: () => void) {
+  // Back/forward changes the address under us; whatever was pushed is no
+  // longer what the address bar shows.
+  if (!listeningForPop) {
+    listeningForPop = true;
+    window.addEventListener("popstate", notifyPath);
+  }
+  pathListeners.add(cb);
+  return () => {
+    pathListeners.delete(cb);
+  };
+}
+
 export function shallowPush(href: string): void {
   if (window.location.pathname + window.location.search === href) return;
   window.history.pushState(null, "", href);
+  pushedPath = window.location.pathname;
+  notifyPath();
+}
+
+// The path last set by shallowPush, for as long as the address bar still
+// shows it; null otherwise (the router's own pathname is then the truth).
+// Checking against the address bar means a later navigation of any kind
+// retires the pushed path without anyone having to clear it.
+export function usePushedPath(): string | null {
+  return useSyncExternalStore(
+    subscribePath,
+    () => (pushedPath !== null && window.location.pathname === pushedPath ? pushedPath : null),
+    () => null,
+  );
+}
+
+// ── Pressed thread ─────────────────────────────────────────────────────────
+// A mouse button going down on a row is a click about a tenth of a second
+// from finishing. The reader uses that time to build the thread out of sight
+// (message frames included), so the click itself only has to show it.
+
+let pressedId: string | null = null;
+const pressedListeners = new Set<() => void>();
+
+export function setPressedThread(id: string | null): void {
+  if (pressedId === id) return;
+  pressedId = id;
+  for (const l of pressedListeners) l();
+}
+
+export function usePressedThread(): string | null {
+  return useSyncExternalStore(
+    cb => {
+      pressedListeners.add(cb);
+      return () => {
+        pressedListeners.delete(cb);
+      };
+    },
+    () => pressedId,
+    () => null,
+  );
+}
+
+// ── Server clock ───────────────────────────────────────────────────────────
+// How long ago the server rendered a layout, given the time it stamped on it.
+// The two clocks are not compared directly: the first stamp seen after a page
+// load is by definition fresh, and fixes the offset between them.
+
+let clockOffset: number | null = null;
+export function serverAgeMs(stamp: number): number {
+  if (clockOffset === null) clockOffset = Date.now() - stamp;
+  return Date.now() - clockOffset - stamp;
 }

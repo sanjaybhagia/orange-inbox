@@ -516,6 +516,7 @@ function MailNavBody({
     <>
       <SpecialLink
         href="/inbox/all"
+        preload
         label="All inboxes"
         active={scope === "all"}
         icon={<Inbox size={18} strokeWidth={1.75} />}
@@ -524,6 +525,7 @@ function MailNavBody({
       />
         <SpecialLink
           href="/inbox/starred"
+          preload
           label="Starred"
           active={scope === "starred"}
           icon={<Star size={18} strokeWidth={1.75} />}
@@ -531,6 +533,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/followups"
+          preload
           label="Follow-ups"
           active={scope === "followups"}
           icon={<BellRing size={18} strokeWidth={1.75} />}
@@ -538,6 +541,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/assigned"
+          preload
           label="Assigned to me"
           active={scope === "assigned"}
           icon={<UserCheck size={18} strokeWidth={1.75} />}
@@ -568,6 +572,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/sent"
+          preload
           label="Sent"
           active={scope === "sent"}
           icon={<Send size={18} strokeWidth={1.75} />}
@@ -582,6 +587,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/spam"
+          preload
           label="Spam"
           active={scope === "spam"}
           icon={<ShieldAlert size={18} strokeWidth={1.75} />}
@@ -589,6 +595,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/archived"
+          preload
           label="Archived"
           active={scope === "archived"}
           icon={<Archive size={18} strokeWidth={1.75} />}
@@ -596,6 +603,7 @@ function MailNavBody({
         />
         <SpecialLink
           href="/inbox/trash"
+          preload
           label="Trash"
           active={scope === "trash"}
           icon={<Trash2 size={18} strokeWidth={1.75} />}
@@ -657,6 +665,13 @@ function UtilityIcon({
   );
 }
 
+// Mail views are rendered per request, so by default the router fetches one
+// only when its link is clicked, and the click waits on the server. `true`
+// has it fetch the whole view when the link comes on screen, so a click shows
+// the list at once from that copy; ReaderProvider then asks for a fresh one
+// if the copy is more than a few seconds old.
+const MAIL_VIEW_PREFETCH = true;
+
 function SpecialLink({
   href,
   label,
@@ -664,6 +679,7 @@ function SpecialLink({
   icon,
   collapsed,
   unreadCount,
+  preload = false,
 }: {
   href: string;
   label: string;
@@ -671,12 +687,16 @@ function SpecialLink({
   icon: React.ReactNode;
   collapsed: boolean;
   unreadCount?: number;
+  // Fetch the whole view ahead of time (see MAIL_VIEW_PREFETCH).
+  preload?: boolean;
 }) {
   const hasUnread = (unreadCount ?? 0) > 0;
+  const prefetch = preload ? MAIL_VIEW_PREFETCH : undefined;
   if (collapsed) {
     return (
       <Link
         href={href}
+        prefetch={prefetch}
         title={hasUnread ? `${label} (${unreadCount} unread)` : label}
         aria-label={hasUnread ? `${label}, ${unreadCount} unread` : label}
         className={`relative flex items-center justify-center w-10 h-10 mx-auto my-0.5 rounded-md ${
@@ -698,6 +718,7 @@ function SpecialLink({
   return (
     <Link
       href={href}
+      prefetch={prefetch}
       aria-current={active ? "page" : undefined}
       className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm ${
         active
@@ -765,6 +786,7 @@ function DomainEntry({
     return (
       <Link
         href={`/inbox/${domainScope}`}
+        prefetch={MAIL_VIEW_PREFETCH}
         title={domain.name}
         aria-label={domain.name}
         aria-current={domainActive ? "page" : undefined}
@@ -872,6 +894,7 @@ function ExpandableDomainGroup({
       <div className="group flex items-stretch">
         <Link
           href={`/inbox/${domainScope}`}
+          prefetch={MAIL_VIEW_PREFETCH}
           aria-current={domainActive ? "page" : undefined}
           className={`flex-1 flex h-10 items-center gap-3 rounded-lg px-3 text-sm min-w-0 ${
             domainActive
@@ -972,6 +995,7 @@ function SidebarMailbox({
     return (
       <Link
         href={`/inbox/${mb.id}`}
+        prefetch={MAIL_VIEW_PREFETCH}
         title={collapsedTitle}
         aria-label={ariaLabel}
         aria-current={active ? "page" : undefined}
@@ -1001,6 +1025,7 @@ function SidebarMailbox({
   return (
     <Link
       href={`/inbox/${mb.id}`}
+      prefetch={MAIL_VIEW_PREFETCH}
       aria-label={ariaLabel}
       aria-current={active ? "page" : undefined}
       title={tooltip}
