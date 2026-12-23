@@ -18,6 +18,16 @@ interface AccessConfig {
   aud: string;
 }
 
+// How long an isolate keeps Cloudflare's signing keys before fetching them
+// again. Cloudflare serves the key set with `Cache-Control: max-age=14400`,
+// so four hours is the publisher's own figure. jose's default is ten minutes,
+// and the fetch is awaited by whichever request finds the keys expired: that
+// request, and any others in flight with it, waited 0.5-1 s on it for every
+// ten minutes of use. A token whose `kid` is not in the cached set still
+// triggers an immediate refetch (jose does that, at most once per 30 s), so
+// a key rotation is picked up without waiting for the cache to age out.
+const JWKS_MAX_AGE_MS = 4 * 60 * 60 * 1000;
+
 // Cache the JWKS per team domain. `createRemoteJWKSet` itself caches the
 // fetched keys; we just avoid rebuilding the set object on every request.
 let cachedJwks:
@@ -30,6 +40,7 @@ function getJwks(teamDomain: string): ReturnType<typeof createRemoteJWKSet> {
   }
   const jwks = createRemoteJWKSet(
     new URL(`${teamDomain}/cdn-cgi/access/certs`),
+    { cacheMaxAge: JWKS_MAX_AGE_MS },
   );
   cachedJwks = { teamDomain, jwks };
   return jwks;
