@@ -41,11 +41,11 @@
   "r2_buckets": [
     {
       "binding": "RAW_MAIL",
-      "bucket_name": "orange-inbox-raw"
+      "bucket_name": "orange-inbox-raw-oc"
     },
     {
       "binding": "ATTACHMENTS",
-      "bucket_name": "orange-inbox-attachments"
+      "bucket_name": "orange-inbox-attachments-oc"
     }
   ],
 
