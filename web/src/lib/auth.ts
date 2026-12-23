@@ -22,9 +22,17 @@ interface UserRow {
   is_admin: number;
   undo_send_seconds: number;
   week_start_day: number | null;
+  last_seen_at: number | null;
 }
 
 const ACCESS_EMAIL_HEADER = "cf-access-authenticated-user-email";
+
+// `last_seen_at` is refreshed at most this often per user, not on every
+// request. A write that changes the row has to be made durable before D1
+// releases anything queued behind it, and that took about 115 ms here: the
+// first request of every clock second (the only one whose `unixepoch()`
+// differed from the stored value) had its own reads held up for that long.
+const LAST_SEEN_REFRESH_S = 5 * 60;
 
 // Resolve the current user from the Cloudflare Access JWT verified against
 // Cloudflare's JWKS. In `next dev` (no Access in the loop), fall back to
@@ -39,15 +47,25 @@ export const getCurrentUser = cache(async function getCurrentUser(): Promise<Use
   const db = getDb();
   const existing = await db
     .prepare(
-      "SELECT id, email, display_name, is_admin, undo_send_seconds, week_start_day FROM users WHERE email = ?",
+      "SELECT id, email, display_name, is_admin, undo_send_seconds, week_start_day, last_seen_at FROM users WHERE email = ?",
     )
     .bind(email)
     .first<UserRow>();
   if (existing) {
-    // Bookkeeping only; don't make the page wait for it.
-    getCtx().waitUntil(
-      db.prepare("UPDATE users SET last_seen_at = unixepoch() WHERE id = ?").bind(existing.id).run(),
-    );
+    const nowS = Math.floor(Date.now() / 1000);
+    if (existing.last_seen_at === null || nowS - existing.last_seen_at >= LAST_SEEN_REFRESH_S) {
+      // Bookkeeping only; don't make the page wait for it. The WHERE repeats
+      // the age check so that requests arriving together write once between
+      // them.
+      getCtx().waitUntil(
+        db
+          .prepare(
+            "UPDATE users SET last_seen_at = unixepoch() WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at <= unixepoch() - ?)",
+          )
+          .bind(existing.id, LAST_SEEN_REFRESH_S)
+          .run(),
+      );
+    }
     return rowToUser(existing);
   }
 
