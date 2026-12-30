@@ -100,11 +100,16 @@
 }
 
 /* iOS Safari auto-zooms when a focused field renders smaller than 16px.
-   Bump form fields up on small viewports so the page stays put on focus. */
+   Bump form fields up on small viewports so the page stays put on focus.
+   That includes the rich-text editor: it is a contenteditable, not a form
+   field, and at 14px it zoomed the whole compose sheet (the placeholder
+   follows so it lines up with the caret). */
 @media (max-width: 768px) {
   input:not([type="checkbox"]):not([type="radio"]),
   select,
-  textarea {
+  textarea,
+  [contenteditable="true"],
+  .rte-placeholder {
     font-size: 16px;
   }
 }

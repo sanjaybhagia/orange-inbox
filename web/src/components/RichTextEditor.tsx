@@ -24,6 +24,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   $insertNodes,
+  $setSelection,
   FORMAT_TEXT_COMMAND,
   REDO_COMMAND,
   UNDO_COMMAND,
@@ -73,6 +74,17 @@ interface Props {
   resetKey?: string | number;
   placeholder?: string;
   minHeight?: number;
+  // Grow to fill a flex-column parent, so a tap anywhere in the space below
+  // a short message lands in the editor.
+  fill?: boolean;
+  // Where the caret sits after `initialHtml` is loaded. "end" (the default)
+  // leaves it after the last block. The composer uses "start": its last
+  // block is the quoted original, which is folded away, so a caret left
+  // there made the first words typed invisible.
+  initialCaret?: "start" | "end";
+  // Loading non-empty `initialHtml` also focuses the editor (the default).
+  // Pass false to load the content and leave focus where it is.
+  focusOnLoad?: boolean;
   onChange?: (html: string, text: string) => void;
   // Optional: receive open/close events for the slash-command menu. The
   // editor handles trigger detection (typing "/" at the start of a line or
@@ -124,6 +136,9 @@ export default function RichTextEditor({
   resetKey,
   placeholder = "Write your message…",
   minHeight = 200,
+  fill = false,
+  initialCaret = "end",
+  focusOnLoad = true,
   onChange,
   onSlashStateChange,
   slashNavigationHandlers,
@@ -150,19 +165,23 @@ export default function RichTextEditor({
         ],
       }}
     >
-      <div className="flex flex-col">
+      <div className={`flex flex-col ${fill ? "flex-1" : ""}`}>
         <Toolbar />
-        <div className="relative">
+        {/* A flex item, not a flex container: Chrome misplaces focus when a
+            contenteditable's parent is one. */}
+        <div className={`relative ${fill ? "flex-1" : ""}`}>
           <RichTextPlugin
             contentEditable={
               <ContentEditable
                 style={{ minHeight }}
-                className="outline-none px-4 py-3 text-sm leading-relaxed prose-sm max-w-none [&_a]:break-words [&[data-quote-collapsed=true]_blockquote]:hidden"
+                className={`outline-none px-4 py-3 text-sm leading-relaxed prose-sm max-w-none [&_a]:break-words [&[data-quote-collapsed=true]_blockquote]:hidden ${
+                  fill ? "h-full" : ""
+                }`}
               />
             }
             placeholder={
               <div
-                className="pointer-events-none absolute left-4 top-3 text-sm text-neutral-400 dark:text-neutral-500"
+                className="rte-placeholder pointer-events-none absolute left-4 top-3 text-sm leading-relaxed text-neutral-400 dark:text-neutral-500"
                 aria-hidden
               >
                 {placeholder}
@@ -185,7 +204,12 @@ export default function RichTextEditor({
             cell colours (text colour isn't kept either, so a dark header
             cell would land as dark-on-dark). Structure only. */}
         <TablePlugin hasCellBackgroundColor={false} />
-        <InitialHtmlPlugin html={initialHtml} resetKey={resetKey} />
+        <InitialHtmlPlugin
+          html={initialHtml}
+          resetKey={resetKey}
+          caret={initialCaret}
+          focus={focusOnLoad}
+        />
         <OnChangePlugin
           onChange={(_state: EditorState, editor: LexicalEditor) => {
             if (!onChange) return;
@@ -229,9 +253,8 @@ function QuoteCollapsePlugin() {
   // Re-measure on every editor update — cheap, and necessary because the
   // first paint of an injected blockquote may happen a tick after mount.
   // When the quote is collapsed (display:none) its rect is all-zero, which
-  // would yank the button to the top of the editor; so we only update the
-  // position while the quote is visible. The button stays put through the
-  // collapse → expand → collapse cycle.
+  // would yank the button to the top of the editor; so while it is hidden
+  // the position comes from the element before it.
   const measure = useCallback(() => {
     const root = editableRef.current;
     if (!root) {
@@ -244,8 +267,16 @@ function QuoteCollapsePlugin() {
       return;
     }
     setHasQuote(true);
-    if (quote.offsetParent === null) return;
     const rootRect = root.getBoundingClientRect();
+    if (quote.offsetParent === null) {
+      // Folded away, the quote has no box to measure. Sit just under
+      // whatever comes before it, so the button moves down as the reply is
+      // typed above instead of ending up on top of it.
+      const prev = quote.previousElementSibling;
+      if (!prev) return;
+      setTopPx(prev.getBoundingClientRect().bottom - rootRect.top + root.offsetTop + 2);
+      return;
+    }
     const qRect = quote.getBoundingClientRect();
     setTopPx(qRect.top - rootRect.top + root.offsetTop - 6);
   }, []);
@@ -542,7 +573,17 @@ function replaceTokenWithHtml(
 // Plain "set initial state" can't be done via initialEditorState because we
 // only have HTML at runtime — the parser needs DOMParser, which is browser-
 // only.
-function InitialHtmlPlugin({ html, resetKey }: { html: string; resetKey: string | number | undefined }) {
+function InitialHtmlPlugin({
+  html,
+  resetKey,
+  caret,
+  focus,
+}: {
+  html: string;
+  resetKey: string | number | undefined;
+  caret: "start" | "end";
+  focus: boolean;
+}) {
   const [editor] = useLexicalComposerContext();
   const lastKeyRef = useRef<string | number | undefined>(undefined);
 
@@ -558,7 +599,17 @@ function InitialHtmlPlugin({ html, resetKey }: { html: string; resetKey: string 
       const nodes = $generateNodesFromDOM(editor, dom);
       root.select();
       $insertNodes(nodes);
+      if (!focus) {
+        // Lexical writes the selection it holds to the DOM when it commits,
+        // and that is what focuses the editor. Hold none: the caret goes
+        // wherever the person taps.
+        $setSelection(null);
+      } else if (caret === "start") {
+        root.selectStart();
+      }
     });
+    // `caret` and `focus` only matter at the moment content is loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, html, resetKey]);
 
   return null;

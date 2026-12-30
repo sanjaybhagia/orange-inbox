@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -288,6 +289,34 @@ function ComposeModal({
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [minimized, setMinimized] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  // On a phone the keyboard leaves about half the screen, and the header
+  // rows (Project, From, To, Subject) used to fill all of it. While the body
+  // is being written they fold into a one-row summary; tapping the summary
+  // brings them back, and so does leaving the body.
+  const isPhone = useIsPhone();
+  // A message that already has its recipients (a reply, a mailto link) opens
+  // with the caret in the body. On a phone, one with nobody to send to yet
+  // opens at rest with every field showing, and the body does not take
+  // focus. `writing` starts out matching, so the sheet opens in the layout
+  // it is about to be in instead of folding a moment later.
+  const [focusBodyOnLoad, setFocusBodyOnLoad] = useState((args.toAddrs ?? []).length > 0);
+  const [writing, setWriting] = useState(isPhone && focusBodyOnLoad);
+  // Whether the sheet is sitting on the on-screen keyboard (see ModalShell).
+  // While it is, the fields come back when the keyboard goes, in the same
+  // frame as the sheet returns to full height, rather than when focus leaves.
+  const keyboardUpRef = useRef(false);
+  function onKeyboardChange(up: boolean) {
+    keyboardUpRef.current = up;
+    if (!up) setWriting(false);
+  }
+  const compact = isPhone && writing;
+  function minimize() {
+    // The editor unmounts with focus still in it, and a removed element
+    // fires no blur, so clear the flags here.
+    keyboardUpRef.current = false;
+    setWriting(false);
+    setMinimized(true);
+  }
   const [isSending, startSending] = useTransition();
   const [isSavingDraft, startSavingDraft] = useTransition();
 
@@ -398,7 +427,7 @@ function ComposeModal({
   // runs after every render.
   useEffect(() => {
     submitRef.current = submit;
-    minimizeRef.current = () => setMinimized(true);
+    minimizeRef.current = minimize;
   });
 
   // Close the send-menu dropdown when clicking outside.
@@ -819,6 +848,14 @@ function ComposeModal({
     setSeedKey(k => k + 1);
   }
 
+  const recipients = [...splitList(to), ...(showCc ? splitList(cc) : [])];
+  const recipientSummary =
+    recipients.length === 0
+      ? "No recipients"
+      : recipients.length === 1
+        ? recipients[0]
+        : `${recipients[0]} +${recipients.length - 1}`;
+
   if (minimized) {
     return (
       <MinimizedBar
@@ -828,6 +865,8 @@ function ComposeModal({
           // on remount — point it at what the user actually typed so the
           // restored draft isn't reset to the original prefill/quote.
           setSeedHtml(bodyHtml);
+          // Coming back to a draft is not a request for the keyboard.
+          if (isPhone) setFocusBodyOnLoad(false);
           setMinimized(false);
         }}
         onClose={tryDiscard}
@@ -838,15 +877,34 @@ function ComposeModal({
   }
 
   return (
-    <ModalShell onBackdrop={() => setMinimized(true)}>
+    <ModalShell onBackdrop={minimize} onKeyboardChange={onKeyboardChange}>
       <header className="shrink-0 flex h-12 items-center justify-between pl-4 pr-1.5">
-        <span className="text-[15px] font-semibold">
-          {args.replyToMessageId ? "Reply" : draftId ? "Draft" : "New message"}
-        </span>
+        {compact ? (
+          <button
+            type="button"
+            // Keep focus, and with it the keyboard, in the editor.
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => setWriting(false)}
+            aria-label="Show recipients and subject"
+            className="-ml-2 mr-1 min-w-0 flex-1 rounded-lg px-2 py-1 text-left active:bg-neutral-100 dark:active:bg-neutral-900"
+          >
+            <span className="block truncate text-[15px] font-medium leading-5">
+              <span className="font-normal text-neutral-500">To </span>
+              {recipientSummary}
+            </span>
+            <span className="block truncate text-xs leading-4 text-neutral-500">
+              {subject.trim() || "(no subject)"}
+            </span>
+          </button>
+        ) : (
+          <span className="text-[15px] font-semibold">
+            {args.replyToMessageId ? "Reply" : draftId ? "Draft" : "New message"}
+          </span>
+        )}
         <div className="flex items-center">
           <button
             type="button"
-            onClick={() => setMinimized(true)}
+            onClick={minimize}
             className={COMPOSE_ICON_BTN}
             aria-label="Minimize"
             title="Minimize"
@@ -865,7 +923,8 @@ function ComposeModal({
         </div>
       </header>
 
-      <div className="shrink-0 px-4 text-[15px]">
+      {/* Hidden, not unmounted, so the recipient inputs keep their state. */}
+      <div hidden={compact} className="shrink-0 px-4 text-[15px]">
         {fromDomains.length > 1 && (
           <Field label="Project">
             <select
@@ -931,11 +990,33 @@ function ComposeModal({
         </Field>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto relative">
+      <div
+        data-compose-scroll
+        // Focus, a completed tap or typing means the person is writing. Not
+        // pointerdown: folding the header while the finger is still down
+        // moves the page under it and iOS drops the tap.
+        onFocus={() => setWriting(true)}
+        onClick={() => setWriting(true)}
+        onInput={e => {
+          setWriting(true);
+          if (isPhone) revealCaret(e.currentTarget);
+        }}
+        onBlur={e => {
+          if (keyboardUpRef.current || e.currentTarget.contains(e.relatedTarget)) return;
+          setWriting(false);
+        }}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y relative flex flex-col"
+      >
         <RichTextEditor
           initialHtml={seedHtml}
           resetKey={seedKey}
           minHeight={220}
+          fill
+          // The body is seeded as: writing space, signature, quoted original.
+          // With either of those below, the caret starts in the writing
+          // space; with neither it follows any prefilled text.
+          initialCaret={args.quotedHtml || initial?.signature_html ? "start" : "end"}
+          focusOnLoad={!isPhone || focusBodyOnLoad}
           placeholder="Write your message… (type / to insert a template)"
           onChange={(html, text) => {
             setBodyHtml(html);
@@ -1047,6 +1128,8 @@ function ComposeModal({
         </button>
         <button
           type="button"
+          // On a phone, saving should not put the keyboard away.
+          onMouseDown={isPhone ? e => e.preventDefault() : undefined}
           onClick={saveDraft}
           disabled={isSavingDraft || !hasContent}
           title="Save draft"
@@ -1706,11 +1789,69 @@ function SlashMenu({
   );
 }
 
+// The sheet is full-screen below Tailwind's `sm` breakpoint.
+const PHONE_QUERY = "(max-width: 639.98px)";
+
+function subscribeToPhoneQuery(onChange: () => void) {
+  const mq = window.matchMedia(PHONE_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+function useIsPhone(): boolean {
+  return useSyncExternalStore(
+    subscribeToPhoneQuery,
+    () => window.matchMedia(PHONE_QUERY).matches,
+    () => false,
+  );
+}
+
+// Whether focusing this element brings up the on-screen keyboard.
+function raisesKeyboard(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return (
+    el instanceof HTMLInputElement &&
+    !["button", "checkbox", "color", "file", "radio", "range", "submit"].includes(el.type)
+  );
+}
+
+// Keeps the caret inside the body's scroller with a little room around it.
+// When the sheet shrinks for the keyboard the caret can end up below the
+// fold, and WebKit only scrolls it back on the next keystroke; while typing,
+// the editor scrolls just far enough that the caret's line touches the send
+// bar. Only the body's own scroller is moved: scrollIntoView would also
+// scroll the sheet and the page.
+function revealCaret(scroller: HTMLElement | null) {
+  const sel = window.getSelection();
+  if (!scroller || !sel || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!scroller.contains(range.startContainer)) return;
+  let rect: DOMRect | undefined = range.getClientRects()[0];
+  if (!rect) {
+    // A caret in an empty paragraph has no rect of its own.
+    const node = range.startContainer;
+    const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    if (!el || el.getAttribute("contenteditable") === "true") return;
+    rect = el.getBoundingClientRect();
+  }
+  const box = scroller.getBoundingClientRect();
+  const pad = 16;
+  if (rect.bottom > box.bottom - pad) {
+    scroller.scrollTop += rect.bottom - (box.bottom - pad);
+  } else if (rect.top < box.top + pad) {
+    scroller.scrollTop -= box.top + pad - rect.top;
+  }
+}
+
 function ModalShell({
   onBackdrop,
+  onKeyboardChange,
   children,
 }: {
   onBackdrop: () => void;
+  // Told when the sheet starts or stops sitting on the on-screen keyboard.
+  onKeyboardChange?: (up: boolean) => void;
   children: React.ReactNode;
 }) {
   // Mobile-only drag-to-minimize. Touch on the drag handle, pull down past
@@ -1720,31 +1861,133 @@ function ModalShell({
   const [dragY, setDragY] = useState(0);
   const startYRef = useRef<number | null>(null);
   const dismissThreshold = 90;
-  // iOS scrolls the page up when the keyboard opens and leaves it there,
-  // which pushed the sheet's header under the status bar. Track the visible
-  // area instead of the layout viewport so the sheet always fills exactly it.
-  const [vv, setVv] = useState<{ top: number; height: number } | null>(null);
-  const keyboardUp =
-    vv !== null && typeof window !== "undefined" && vv.height < window.innerHeight - 120;
+  // The on-screen keyboard does not resize the page on iOS: it only shrinks
+  // the visual viewport, and iOS may also pan that viewport to keep the caret
+  // on screen. While the keyboard is up the sheet is laid out on the visual
+  // viewport, so the header stays under the status bar and the send bar sits
+  // on top of the keyboard.
+  //
+  // The geometry is written straight to the element: going through React
+  // state painted a frame late, and the sheet visibly trailed the viewport.
+  // The page's scroll position is left alone. Scrolling it back to 0 here
+  // made iOS scroll it out again, about sixty times a second.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  const onKeyboardChangeRef = useRef(onKeyboardChange);
   useEffect(() => {
+    onKeyboardChangeRef.current = onKeyboardChange;
+  });
+  useEffect(() => {
+    const docEl = document.documentElement;
+    const prevOverflow = docEl.style.overflow;
+    docEl.style.overflow = "hidden";
+    const restoreOverflow = () => {
+      docEl.style.overflow = prevOverflow;
+    };
     const view = window.visualViewport;
-    if (!view) return;
+    const root = rootRef.current;
+    if (!view || !root) return restoreOverflow;
+
+    const scroller = () => root.querySelector<HTMLElement>("[data-compose-scroll]");
+    let up = false;
+    // Height of the screen with no keyboard. window.innerHeight is no use as
+    // the reference: on iOS it shrinks by however far the viewport is panned.
+    let fullHeight = 0;
+    let lastWidth = 0;
+    // Set when focus leaves the sheet's text fields: the keyboard is on its
+    // way down but the viewport still reports it until the animation ends.
+    let closingUntil = 0;
+    let closingTimer: ReturnType<typeof setTimeout> | undefined;
+    // A tap on a button takes focus from the editor before its click arrives.
+    let lastTouchEnd = -Infinity;
+    let awaitingClick = false;
+    let clickTimer: ReturnType<typeof setTimeout> | undefined;
+    function apply(nextUp: boolean) {
+      if (!view || !root) return;
+      if (nextUp) {
+        root.style.top = `${view.offsetTop}px`;
+        root.style.height = `${view.height}px`;
+      } else if (up) {
+        root.style.top = "";
+        root.style.height = "";
+      }
+      if (nextUp !== up) {
+        up = nextUp;
+        setKeyboardUp(nextUp);
+        onKeyboardChangeRef.current?.(nextUp);
+        if (nextUp) revealCaret(scroller());
+      }
+    }
     function sync() {
       if (!view) return;
-      setVv({ top: view.offsetTop, height: view.height });
-      if (window.scrollY !== 0) window.scrollTo(0, 0);
+      // Pinch-zoomed: the visual viewport is then a window the person pans
+      // around the page, so leave the sheet on the page.
+      const zoomed = Math.abs(view.scale - 1) > 0.01;
+      if (!zoomed) {
+        // A new width means the device was rotated: start over.
+        if (view.width !== lastWidth) fullHeight = 0;
+        lastWidth = view.width;
+        fullHeight = Math.max(fullHeight, view.height, window.innerHeight);
+      }
+      const nextUp = !zoomed && view.height < fullHeight - 120;
+      if (nextUp && performance.now() < closingUntil) return;
+      closingUntil = 0;
+      apply(nextUp);
+    }
+    // iOS reports the keyboard gone only once it has finished sliding away,
+    // which left the send bar hanging mid-screen and then snapping down. Go
+    // back to the full-height layout as soon as focus leaves, so the keyboard
+    // slides off a sheet that is already in its resting place.
+    function onFocusOut(e: FocusEvent) {
+      if (!up || raisesKeyboard(e.relatedTarget)) return;
+      closingUntil = performance.now() + 1000;
+      clearTimeout(closingTimer);
+      // In case the keyboard stayed after all.
+      closingTimer = setTimeout(sync, 1050);
+      // Focus left because something in the sheet was tapped (Send, say).
+      // Its click has not been delivered yet, and moving the send bar now
+      // would leave that click with nothing under it, so wait for it.
+      if (performance.now() - lastTouchEnd < 700) {
+        awaitingClick = true;
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(settle, 300);
+      } else {
+        apply(false);
+      }
+    }
+    function settle() {
+      if (!awaitingClick) return;
+      awaitingClick = false;
+      clearTimeout(clickTimer);
+      // Still closing: focus has not gone back to a text field.
+      if (closingUntil !== 0) apply(false);
+    }
+    function onTouchEnd() {
+      lastTouchEnd = performance.now();
+    }
+    function onFocusIn(e: FocusEvent) {
+      if (closingUntil === 0 || !raisesKeyboard(e.target)) return;
+      closingUntil = 0;
+      awaitingClick = false;
+      sync();
     }
     sync();
-    window.scrollTo(0, 0);
-    const root = document.documentElement;
-    const prevOverflow = root.style.overflow;
-    root.style.overflow = "hidden";
     view.addEventListener("resize", sync);
     view.addEventListener("scroll", sync);
+    root.addEventListener("focusout", onFocusOut);
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("touchend", onTouchEnd, { capture: true, passive: true });
+    root.addEventListener("click", settle, true);
     return () => {
-      root.style.overflow = prevOverflow;
+      restoreOverflow();
+      clearTimeout(closingTimer);
+      clearTimeout(clickTimer);
+      root.removeEventListener("touchend", onTouchEnd, true);
+      root.removeEventListener("click", settle, true);
       view.removeEventListener("resize", sync);
       view.removeEventListener("scroll", sync);
+      root.removeEventListener("focusout", onFocusOut);
+      root.removeEventListener("focusin", onFocusIn);
     };
   }, []);
 
@@ -1766,13 +2009,21 @@ function ModalShell({
 
   return (
     <div
+      ref={rootRef}
+      // At rest the sheet simply fills the screen (iOS standalone reports odd
+      // viewport heights, and a stretched sheet can never be pushed above the
+      // top); `top` and `height` are overridden above while the keyboard is up.
       className="fixed inset-x-0 top-0 h-[var(--app-h)] z-50 flex items-stretch justify-end bg-black/30 sm:items-end sm:p-6"
-      // Only follow the visual viewport while the keyboard is up; at rest the
-      // sheet simply fills the screen (iOS standalone reports odd viewport
-      // heights, and a stretched sheet can never be pushed above the top).
-      style={keyboardUp && vv ? { top: vv.top, height: vv.height, bottom: "auto" } : undefined}
       onClick={onBackdrop}
     >
+      {keyboardUp && (
+        // The iOS keyboard is translucent; without this the page behind the
+        // sheet shows through it.
+        <div
+          aria-hidden
+          className="sm:hidden absolute inset-x-0 top-full h-[100lvh] bg-white dark:bg-neutral-950"
+        />
+      )}
       <div
         onClick={e => e.stopPropagation()}
         style={{
@@ -1783,7 +2034,12 @@ function ModalShell({
           // With the keyboard up the home indicator is hidden behind it.
           paddingBottom: keyboardUp ? 0 : "max(calc(env(safe-area-inset-bottom) - 14px), 0px)",
         }}
-        className="pt-top-inset sm:pt-0 w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800"
+        // With the keyboard up the page is taller than what is visible, so a
+        // drag that starts on the header or the send bar would slide the
+        // whole sheet. Only the body (and the formatting bar) may scroll.
+        className={`pt-top-inset sm:pt-0 w-full min-h-0 sm:h-auto sm:w-[560px] sm:max-h-[85vh] flex flex-col bg-white dark:bg-neutral-950 shadow-xl overflow-hidden sm:rounded-lg sm:border sm:border-neutral-200 sm:dark:border-neutral-800 ${
+          keyboardUp ? "touch-none" : ""
+        }`}
       >
         <div
           onTouchStart={onTouchStart}
