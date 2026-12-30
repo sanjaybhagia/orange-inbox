@@ -45,6 +45,19 @@ export function formatFullDate(unixSeconds: number, now = Date.now()): string {
 // 11pm yesterday is "Yesterday" rather than "Today" merely because <24h have
 // elapsed. `now` is parameterised for testability and to match the existing
 // `formatThreadDate` signature.
+// Heading a thread sits under in the list. In an unread-first list (the
+// inbox views) threads with unread mail share one "Unread" group on top;
+// pinned threads stay under their date, as the query puts them first anyway.
+export const UNREAD_GROUP = "Unread";
+export function threadGroupLabel(
+  t: { last_message_at: number; unread_count: number; pinned: number },
+  now: number,
+  unreadFirst: boolean,
+): string {
+  if (unreadFirst && !t.pinned && t.unread_count > 0) return UNREAD_GROUP;
+  return dateBucket(t.last_message_at, now);
+}
+
 export function dateBucket(unixSeconds: number, now = Date.now()): string {
   const d = new Date(unixSeconds * 1000);
   const today = new Date(now);

@@ -159,6 +159,9 @@ export async function listThreads(
     sentOnly?: boolean;
     // Trash view — only trashed threads. Every other listing hides them.
     trashedOnly?: boolean;
+    // Inbox views: threads with unread mail come before the rest (after
+    // pinned ones), newest first within each group.
+    unreadFirst?: boolean;
   } = {},
 ): Promise<ThreadListItem[]> {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
@@ -235,7 +238,7 @@ export async function listThreads(
     INNER JOIN domains d   ON d.id = mb.domain_id
     INNER JOIN user_mailbox_access uma ON uma.mailbox_id = ti.mailbox_id
     WHERE ${where.join(" AND ")}
-    ORDER BY ti.pinned DESC, ti.last_message_at DESC
+    ORDER BY ti.pinned DESC,${opts.unreadFirst ? " (ti.unread_count > 0) DESC," : ""} ti.last_message_at DESC
     LIMIT ?
   `;
   binds.push(limit);

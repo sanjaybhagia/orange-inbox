@@ -12,7 +12,7 @@ import {
   type ThreadListItem,
 } from "@/lib/queries";
 import { getContactsLookup } from "@/lib/contacts";
-import { dateBucket } from "@/lib/format";
+import { threadGroupLabel } from "@/lib/format";
 import { listAssignedToUserResolved } from "@/lib/assignments";
 import AssignmentStatusTabs, {
   parseAssignmentStatus,
@@ -270,6 +270,10 @@ export default async function InboxLayout({
   // happens once per request, so reading the clock here is the intent.
   // eslint-disable-next-line react-hooks/purity
   const renderedAt = Date.now();
+  // The inbox views (everything, one project, one mailbox) list unread
+  // threads first; see loadThreads. The other views keep plain date order.
+  const unreadFirst =
+    effectiveScope === "all" || isDomainScope || mailboxes.some(mb => mb.id === effectiveScope);
 
   const listContent = isFullPage ? null : (
     <>
@@ -287,7 +291,8 @@ export default async function InboxLayout({
             threads={threads}
             scope={effectiveScope}
             showDomain={effectiveScope === "all"}
-            serverBuckets={threads.map(t => dateBucket(t.last_message_at, renderedAt))}
+            unreadFirst={unreadFirst}
+            serverBuckets={threads.map(t => threadGroupLabel(t, renderedAt, unreadFirst))}
             serverNow={renderedAt}
           />
         </>
@@ -397,12 +402,14 @@ function loadThreads(
     case "trash":
       return listThreads(userId, { trashedOnly: true, includeMuted: true });
     case "all":
-      return listThreads(userId, { includeMuted: true });
+      return listThreads(userId, { includeMuted: true, unreadFirst: true });
   }
   // Per-mailbox views hide muted threads; the unified "all" / domain views
   // show them so muted mail is still findable without leaving the inbox UI.
-  if (domainId !== null) return listThreads(userId, { domainId, includeMuted: true });
-  return listThreads(userId, { mailboxId: scope, includeMuted: false });
+  if (domainId !== null) {
+    return listThreads(userId, { domainId, includeMuted: true, unreadFirst: true });
+  }
+  return listThreads(userId, { mailboxId: scope, includeMuted: false, unreadFirst: true });
 }
 
 // The address-book lookup holds Sets and a Map, which cannot be passed to a

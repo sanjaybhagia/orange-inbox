@@ -13,7 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ThreadListItem } from "@/lib/queries";
-import { dateBucket, formatThreadDate, senderLabel } from "@/lib/format";
+import { UNREAD_GROUP, formatThreadDate, senderLabel, threadGroupLabel } from "@/lib/format";
 import { Archive, Check, ListChecks, MailOpen, RotateCcw, Star, Tag, Trash2, X } from "lucide-react";
 import Avatar from "./Avatar";
 import { useDismissedThreads } from "./DismissedThreadsProvider";
@@ -39,6 +39,9 @@ interface Props {
   // render in the browser; see useHydrated.
   serverBuckets?: string[];
   serverNow?: number;
+  // The server sent threads with unread mail first (the inbox views). They
+  // are grouped under one "Unread" heading instead of by date.
+  unreadFirst?: boolean;
 }
 
 // False while the server-rendered HTML is being taken over by React, true
@@ -89,12 +92,13 @@ const PRELOAD_SCROLL_THROTTLE_MS = 150;
 const DEFAULT_FOLLOWUP_MINUTES = 4 * 1440;
 
 export default function ThreadList({
-  threads: rawThreads,
+  threads: serverThreads,
   scope,
   activeThreadId,
   showDomain,
   serverBuckets,
   serverNow,
+  unreadFirst = false,
 }: Props) {
   const router = useRouter();
   const hydrated = useHydrated();
@@ -105,6 +109,45 @@ export default function ThreadList({
   const readerThreadId = useActiveThreadId();
   // Re-render when a thread is opened so its row stops showing as unread.
   useLocallyReadVersion();
+
+  // Opening an unread thread marks it read and refreshes the list, and in an
+  // unread-first list the fresh order would drop that row out of the Unread
+  // group while the person is still looking at it. So a thread opened from
+  // the Unread group is held there, shown as read, until the reader is
+  // closed or the list changes scope.
+  const heldKey = `${scope}|${readerThreadId ?? ""}`;
+  const [held, setHeld] = useState<{ key: string; scope: string; ids: ReadonlySet<string> }>(
+    () => ({ key: "", scope, ids: new Set() }),
+  );
+  if (held.key !== heldKey) {
+    // Adjusting state while rendering (not in an effect) so the held order is
+    // in place before the refreshed list is ever painted.
+    let ids: ReadonlySet<string> = new Set();
+    if (unreadFirst && readerThreadId && held.scope === scope) {
+      const opened = serverThreads.find(t => t.id === readerThreadId);
+      ids =
+        opened && opened.unread_count > 0 && !held.ids.has(opened.id)
+          ? new Set([...held.ids, opened.id])
+          : held.ids;
+    } else if (unreadFirst && readerThreadId) {
+      const opened = serverThreads.find(t => t.id === readerThreadId);
+      if (opened && opened.unread_count > 0) ids = new Set([opened.id]);
+    }
+    setHeld({ key: heldKey, scope, ids });
+  }
+  const heldIds = held.key === heldKey ? held.ids : null;
+  const rawThreads = useMemo(() => {
+    if (!heldIds || heldIds.size === 0) return serverThreads;
+    const inUnread = (t: ThreadListItem) => t.unread_count > 0 || heldIds.has(t.id);
+    // Same order as the query, with held threads counted as unread. The sort
+    // is stable, so rows the server already ordered keep their places.
+    return [...serverThreads].sort(
+      (a, b) =>
+        b.pinned - a.pinned ||
+        Number(inUnread(b)) - Number(inUnread(a)) ||
+        b.last_message_at - a.last_message_at,
+    );
+  }, [serverThreads, heldIds]);
 
   // Keep the in-memory threads in step with the list. Cached copies that no
   // longer match their row are dropped, then the top of the list is loaded
@@ -524,13 +567,16 @@ export default function ThreadList({
     const now = Date.now();
     const serverLabels =
       !hydrated && serverBuckets
-        ? new Map(rawThreads.map((t, i) => [t.id, serverBuckets[i]]))
+        ? new Map(serverThreads.map((t, i) => [t.id, serverBuckets[i]]))
         : null;
     const out: { label: string; items: ThreadListItem[] }[] = [];
     // Group `renderThreads` (not the logical `threads`) so a row mid-exit keeps
     // its place in its date bucket while it collapses.
     for (const t of renderThreads) {
-      const label = serverLabels?.get(t.id) ?? dateBucket(t.last_message_at, now);
+      const label =
+        heldIds?.has(t.id) && !t.pinned
+          ? UNREAD_GROUP
+          : (serverLabels?.get(t.id) ?? threadGroupLabel(t, now, unreadFirst));
       const last = out[out.length - 1];
       if (last && last.label === label) {
         last.items.push(t);
@@ -539,7 +585,7 @@ export default function ThreadList({
       }
     }
     return out;
-  }, [renderThreads, hydrated, serverBuckets, rawThreads]);
+  }, [renderThreads, hydrated, serverBuckets, serverThreads, heldIds, unreadFirst]);
 
   // Rows are memoized so that opening a thread re-renders two of them (the
   // one left and the one entered) rather than the whole list. That needs the
@@ -681,12 +727,13 @@ export default function ThreadList({
           ref={listRef}
           className="flex-1 overflow-y-auto overscroll-contain pb-28 md:pb-4"
         >
-          {groups.map(group => (
+          {groups.map((group, groupIndex) => (
             // Fragment-grouped so the sticky header <li> and row <li>s remain
             // direct children of the outer <ul> (valid HTML, divide-y still
-            // applies between rows). Keyed by bucket label which is unique
-            // within the contiguous group sequence.
-            <Fragment key={group.label}>
+            // applies between rows). A label can come up twice (pinned
+            // threads sit above the rest under their own dates), hence the
+            // index in the key.
+            <Fragment key={`${groupIndex}:${group.label}`}>
               <li
                 role="separator"
                 aria-label={group.label}
