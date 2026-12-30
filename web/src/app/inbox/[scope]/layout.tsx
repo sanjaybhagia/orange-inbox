@@ -13,6 +13,7 @@ import {
 } from "@/lib/queries";
 import { getContactsLookup } from "@/lib/contacts";
 import { threadGroupLabel } from "@/lib/format";
+import { decodeRouteParam } from "@/lib/route-params";
 import { listAssignedToUserResolved } from "@/lib/assignments";
 import AssignmentStatusTabs, {
   parseAssignmentStatus,
@@ -48,7 +49,7 @@ export default async function InboxLayout({
   children: React.ReactNode;
   params: Promise<{ scope: string }>;
 }) {
-  const { scope } = await params;
+  const scope = decodeRouteParam((await params).scope);
   const user = await getCurrentUser();
   if (!user) return <SignInPrompt />;
 

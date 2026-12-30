@@ -1,3 +1,4 @@
+import { decodeRouteParam } from "@/lib/route-params";
 import { getCurrentUser } from "@/lib/auth";
 import { listContactsForUser } from "@/lib/contacts";
 import { listTemplatesForUser } from "@/lib/templates";
@@ -22,7 +23,7 @@ export default async function InboxIndex({
   params: Promise<{ scope: string }>;
   searchParams: Promise<{ mailbox?: string; view?: string }>;
 }) {
-  const { scope } = await params;
+  const scope = decodeRouteParam((await params).scope);
 
   if (scope === "contacts") return <ContactsRoute searchParams={await searchParams} />;
   if (scope === "templates") return <TemplatesRoute />;

@@ -1,3 +1,4 @@
+import { decodeRouteParam } from "@/lib/route-params";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
@@ -12,7 +13,8 @@ export default async function ScopedDetailPage({
 }: {
   params: Promise<{ scope: string; threadId: string }>;
 }) {
-  const { scope, threadId } = await params;
+  const { scope: rawScope, threadId } = await params;
+  const scope = decodeRouteParam(rawScope);
   const user = await requireUser();
 
   // /inbox/contacts/<id> shares this dynamic segment with thread detail —
